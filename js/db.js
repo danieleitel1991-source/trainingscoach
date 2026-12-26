@@ -8,12 +8,10 @@ const fertig = (t) => new Promise((ok, nein) => { t.oncomplete = () => ok(); t.o
 function db() {
   return (dbP ??= new Promise((ok, nein) => {
     const r = indexedDB.open('trainingscoach', DATENVERSION);
-    r.onupgradeneeded = (e) => {
-      if (e.oldVersion < 1) {
-        for (const t of TABELLEN) r.result.createObjectStore(t, { keyPath: 'id' });
-        r.result.createObjectStore('offen', { keyPath: 'k' });
-        r.result.createObjectStore('meta', { keyPath: 'k' });
-      }
+    r.onupgradeneeded = () => { // legt nur Fehlendes an, vorhandene Daten bleiben
+      const da = r.result.objectStoreNames;
+      for (const t of TABELLEN) if (!da.contains(t)) r.result.createObjectStore(t, { keyPath: 'id' });
+      for (const t of ['offen', 'meta']) if (!da.contains(t)) r.result.createObjectStore(t, { keyPath: 'k' });
     };
     r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); };
     r.onerror = () => nein(r.error);

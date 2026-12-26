@@ -2,8 +2,12 @@
 import * as db from './db.js';
 import * as L from './logik.js';
 import * as backup from './backup.js';
+import { symbol, scheibe, wochenBlock, aktivReihe, aktivText, neuerEintrag, uebungWaehlen } from './aktiv.js';
+
+export { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne };
 
 const $ = (id) => document.getElementById(id);
+const HINWEIS = $('hinweis');
 const REGIONEN = ['Unterer Rücken', 'Mittlerer Rücken', 'Knie rechts', 'Knie links', 'Schulter', 'Ellenbogen', 'Handgelenk', 'Nacken', 'Hüfte', 'Brust', 'Arme', 'Oberschenkel vorn', 'Beinrückseite', 'Waden', 'Andere Stelle'];
 let bereich = 'heute', trainingId = null, pos = 0, D = {}, entwurf = null, pauseBis = 0;
 
@@ -28,11 +32,12 @@ const knopf = (text, f, klasse, attr = {}) => h('button', { type: 'button', clas
 let meldeUhr;
 function melde(text, aktion, ms = 4000) {
   clearTimeout(meldeUhr);
-  $('hinweis').replaceChildren(h('div', {}, h('span', {}, text), aktion));
-  if (ms) meldeUhr = setTimeout(() => $('hinweis').replaceChildren(), ms);
+  ($('dialog').open ? $('dialog') : document.body).append(HINWEIS); // sonst verdeckt ein offener Dialog die Meldung
+  HINWEIS.replaceChildren(h('div', {}, h('span', {}, text), aktion));
+  if (ms) meldeUhr = setTimeout(() => HINWEIS.replaceChildren(), ms);
 }
-function dialog(...inhalt) { const d = $('dialog'); d.replaceChildren(...inhalt); if (!d.open) d.showModal(); d.scrollTop = 0; }
-const zu = () => $('dialog').close();
+function dialog(...inhalt) { const d = $('dialog'); d.replaceChildren(...inhalt.flat(3).filter(Boolean)); if (!d.open) d.showModal(); d.scrollTop = 0; }
+const zu = () => { document.body.append(HINWEIS); $('dialog').close(); };
 const frage = (titel, text, ja, f) => dialog(h('h1', {}, titel), h('p', {}, text), h('div', { class: 'zeile' }, knopf('Zurück', zu), knopf(ja, async () => { await f(); zu(); })));
 const datum = (iso) => new Date(iso).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric' });
 const vor = (iso) => { const n = L.tageSeit(iso); return n <= 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
@@ -58,37 +63,44 @@ async function zeige(neuLaden = true) {
   if (!t) trainingId = null;
   $('inhalt').replaceChildren(...[t ? training(t) : { heute, plan: planSeite, beschwerden, mehr }[bereich]()].flat(9).filter(Boolean));
   $('leiste').style.display = t ? 'none' : '';
-  $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['beschwerden', 'Beschwerden'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': bereich === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, n)));
+  $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['beschwerden', 'Beschwerden'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': bereich === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, symbol(k), n)));
+  const held = document.querySelector('.held');
+  document.querySelector('meta[name=theme-color]').content = held ? getComputedStyle(held).backgroundColor : '#e6eaee';
 }
 
 // ---------- Heute ----------
 function heute() {
   const naechster = L.naechsterPlan(D.plaene, D.trainings);
-  if (!naechster) return [h('h1', {}, 'Willkommen'), h('p', {}, 'Lade zuerst deine Startdatei mit dem Trainingsplan. Wenn du schon ein Backup hast, verbinde es unter „Mehr“ und stelle es wieder her.'), dateiKnopf('Startdatei laden', 'haupt')];
+  if (!naechster) return [h('section', { class: 'held' }, scheibe(), h('h1', {}, 'Dein Training'), h('p', {}, 'Lade deine Startdatei mit dem Trainingsplan. Mit einem Backup geht es unter „Mehr“ weiter.'), dateiKnopf('Startdatei laden', 'haupt'))];
   const laeuft = lebt(D.trainings).find((t) => t.status === 'laeuft');
   const letztes = L.letztesTraining(D.trainings);
-  const p = laeuft ? plan(laeuft.plan) : naechster;
-  const ruhe = !laeuft && L.ruheHinweis(letztes);
+  const p = laeuft ? plan(laeuft.plan) || { name: laeuft.plan_name, position: 4 } : naechster;
+  const liste = laeuft ? laeuft.uebungen : eintraege(p.id);
+  const ruhe = !laeuft && (L.ruheHinweis(letztes) || L.aktivHinweis(D.aktivitaeten));
   const stark = L.aktuelleBeschwerden(D.beschwerden);
-  const fertig = lebt(D.trainings).filter((t) => t.status !== 'laeuft').sort((a, b) => b.beginn.localeCompare(a.beginn)).slice(0, 6);
+  const zuletzt = [...lebt(D.trainings).filter((t) => t.status !== 'laeuft').map((t) => [new Date(t.beginn), () => verlauf(t)]), ...lebt(D.aktivitaeten).map((a) => [new Date(a.datum + 'T12:00'), () => aktivZeile(a)])].sort((a, b) => b[0] - a[0]).slice(0, 8);
   return [
-    h('section', { class: 'start', 'data-pos': p.position },
-      h('div', { class: 'kopf' }, h('div', {}, laeuft ? 'Läuft gerade' : 'Als Nächstes'), h('div', { class: 'buchstabe' }, p.name)),
-      h('div', { class: 'rumpf' },
-        h('p', {}, eintraege(p.id).map((e) => uebung(e.uebung).name).join(', ')),
-        h('p', { class: 'leise klein' }, letztes ? `Letztes Training: ${letztes.plan_name}, ${vor(letztes.beginn)}` : 'Noch kein Training abgeschlossen'),
-        knopf(laeuft ? 'Training fortsetzen' : 'Training starten', () => (laeuft ? oeffne(laeuft) : starte(p)), 'haupt'),
-        !laeuft && knopf('Andere Einheit wählen', () => dialog(h('h1', {}, 'Welche Einheit?'), h('p', { class: 'leise' }, 'Danach geht es von dort aus der Reihe nach weiter.'), h('div', { class: 'wahl' }, plaeneSortiert().map((x) => knopf(x.name, async () => { zu(); await starte(x); }))), h('div', { class: 'zeile' }, knopf('Zurück', zu))), 'schlicht'))),
+    h('section', { class: 'held', 'data-pos': p.position }, scheibe(),
+      h('p', {}, laeuft ? 'Läuft gerade' : 'Als Nächstes'), h('h1', {}, p.name),
+      h('p', {}, `${liste.length} ${liste.length === 1 ? 'Übung' : 'Übungen'}, ${liste.reduce((n, e) => n + e.saetze, 0)} Sätze`),
+      h('p', {}, letztes ? `Zuletzt ${letztes.plan_name}, ${vor(letztes.beginn)}` : 'Dein erstes Training in der App'),
+      knopf(laeuft ? 'Training fortsetzen' : 'Training starten', () => (laeuft ? oeffne(laeuft) : starte(p)), 'haupt'),
+      !laeuft && knopf('Andere Einheit wählen', () => dialog(h('h1', {}, 'Welche Einheit?'), h('p', { class: 'leise' }, 'Danach geht es von dort aus der Reihe nach weiter.'), h('div', { class: 'wahl' }, plaeneSortiert().map((x) => knopf(x.name, async () => { zu(); await starte(x); }))), h('div', { class: 'zeile' }, knopf('Zurück', zu))), 'schlicht')),
     ruhe && h('div', { class: 'meldung' }, h('p', {}, ruhe)),
     stark.length > 0 && h('div', { class: 'meldung stopp' }, h('p', {}, h('strong', {}, 'Zuletzt stärkere Beschwerden: '), stark.map((b) => `${b.region} ${b.staerke}/10 (${vor(b.zeitpunkt)})`).join(', ')), h('p', {}, 'Trainiere leichter, ersetze betroffene Übungen oder nimm dir noch einen Tag Pause.')),
+    wochenBlock(), aktivReihe(),
+    zuletzt.length > 0 && [h('h2', {}, 'Zuletzt'), zuletzt.map((z) => z[1]())],
     backupZeile(),
-    fertig.length > 0 && [h('h2', {}, 'Letzte Trainings'), fertig.map(verlauf)],
   ];
+}
+function aktivZeile(a) {
+  return h('details', { 'data-pos': 4, class: 'streifen' }, h('summary', {}, `${datum(a.datum)}: ${a.art}`), h('p', {}, aktivText(a)),
+    knopf('Löschen', () => frage('Aktivität löschen?', `${a.art}, ${datum(a.datum)}`, 'Löschen', async () => { await db.speichere('aktivitaeten', { ...a, geloescht: true }); await zeige(); }), 'schlicht'));
 }
 function verlauf(t) {
   const s = lebt(D.saetze).filter((x) => x.training === t.id);
   const ids = [...new Set(s.map((x) => x.uebung))];
-  return h('details', {}, h('summary', {}, `${datum(t.beginn)}: ${t.plan_name}, ${s.length} Sätze${t.status === 'abgebrochen' ? ' (abgebrochen)' : ''}`),
+  return h('details', { class: 'streifen', 'data-pos': plan(t.plan)?.position || 4 }, h('summary', {}, `${datum(t.beginn)}: ${t.plan_name}, ${s.length} ${s.length === 1 ? 'Satz' : 'Sätze'}${t.status === 'abgebrochen' ? ' (abgebrochen)' : ''}`),
     h('ul', { class: 'liste' }, ids.map((id) => { const u = uebung(id); return h('li', {}, u.name, h('div', { class: 'leise wert' }, satzText(s.filter((x) => x.uebung === id).sort((a, b) => a.satz_nr - b.satz_nr), u))); })));
 }
 function satzText(s, u) {
@@ -138,13 +150,13 @@ function training(t) {
       h('label', {}, 'Wo?'), regionWahl(x.schmerzregion, (w) => { x.schmerzregion = w; }),
       h('label', {}, 'Wie viele Wiederholungen wären noch gegangen? (RIR)'), chips([0, 1, 2, 3, 4, 5], () => x.rir, (w) => { x.rir = w; }, 'RIR'),
       h('label', { for: 'notiz' }, 'Notiz'), h('input', { id: 'notiz', value: x.notiz, oninput: (ev) => { x.notiz = ev.target.value; } })),
-    knopf(`Satz ${x.satz_nr} speichern`, () => speichereSatz(t, e, u), fertig ? '' : 'haupt'));
-  return h('div', { 'data-pos': plan(t.plan)?.position || 1 },
-    h('div', { class: 'reihe' }, h('span', { class: 'leise' }, `${t.plan_name}, Übung ${pos + 1} von ${t.uebungen.length}`), knopf('Beenden', () => beenden(t), 'schlicht')),
-    h('div', { class: 'punkte' }, t.uebungen.map((y, i) => h('button', { type: 'button', class: istFertig(t, y) && 'fertig', 'aria-current': i === pos && 'step', 'aria-label': `${i + 1}: ${uebung(y.uebung).name}`, onclick: tu(() => gehe(i)) }, h('span')))),
-    h('h1', {}, u.name),
-    h('p', { class: 'leise' }, `${e.saetze} Sätze mit ${e.wdh_von} bis ${e.wdh_bis} Wiederholungen`),
-    !bisher.length && u.hinweis && h('p', { class: 'klein' }, u.hinweis),
+    h('div', { class: 'fuss' }, knopf(`Satz ${x.satz_nr} speichern`, () => speichereSatz(t, e, u), 'haupt')));
+  return h('div', { class: 'einheit', 'data-pos': plan(t.plan)?.position || 4 },
+    h('header', { class: 'held kurz' }, scheibe(),
+      h('div', { class: 'reihe' }, h('span', {}, `${t.plan_name}, Übung ${pos + 1} von ${t.uebungen.length}`), knopf('Beenden', () => beenden(t), 'schlicht')),
+      h('div', { class: 'punkte' }, t.uebungen.map((y, i) => h('button', { type: 'button', class: istFertig(t, y) && 'fertig', 'aria-current': i === pos && 'step', 'aria-label': `${i + 1}: ${uebung(y.uebung).name}`, onclick: tu(() => gehe(i)) }, h('span')))),
+      h('h1', {}, u.name), h('p', {}, `${e.saetze} Sätze mit ${e.wdh_von} bis ${e.wdh_bis} Wiederholungen`)),
+    !bisher.length && u.hinweis && h('p', { class: 'klein hinweis' }, u.hinweis),
     h('p', { class: 'zuletzt' }, h('small', {}, alt.datum ? `Zuletzt, ${datum(alt.datum)}` : 'Noch keine Werte in der App'), alt.datum ? satzText(alt.saetze, u) : e.startgewicht != null ? `Start mit ${L.kg(e.startgewicht)} kg` : koerper ? 'Körpergewicht' : 'Leicht beginnen und herantasten'),
     altSchmerz && h('div', { class: 'meldung' }, h('p', {}, `Letztes Mal Schmerz ${altSchmerz.schmerz}/10${altSchmerz.schmerzregion ? ` (${altSchmerz.schmerzregion})` : ''}. Heute nicht steigern.`)),
     jetztSchmerz && h('div', { class: `meldung ${jetztSchmerz.stufe}` }, h('p', {}, jetztSchmerz.text)),
@@ -153,9 +165,10 @@ function training(t) {
     jetztSchmerz?.stufe === 'stopp' && !fertig ? [knopf('Alternative wählen', () => ersetzen(t), 'haupt'), h('details', {}, h('summary', {}, 'Trotzdem einen Satz eintragen'), satzForm)]
       : e.uebersprungen ? h('div', { class: 'meldung' }, h('p', {}, 'Übersprungen'), knopf('Doch machen', () => setzeEintrag(t, { uebersprungen: false })))
       : fertig ? h('details', {}, h('summary', {}, 'Weiteren Satz eintragen'), satzForm) : satzForm,
+    alleFertig && t.plan && h('p', { class: 'leise' }, 'Alle geplanten Übungen sind erledigt.'),
     alleFertig && knopf('Training abschließen', () => abschliessen(t, 'abgeschlossen'), 'haupt'),
     h('div', { class: 'zeile' }, pos > 0 && knopf('Zurück', () => gehe(pos - 1)), !alleFertig || !letzte ? weiter : null),
-    h('div', { class: 'zeile' }, bisher.length === 0 && knopf('Übung ersetzen', () => ersetzen(t), 'schlicht'), !fertig && knopf('Überspringen', async () => { await setzeEintrag(t, { uebersprungen: true }, false); await (letzte ? zeige() : gehe(pos + 1)); }, 'schlicht')));
+    h('div', { class: 'zeile' }, bisher.length === 0 && knopf('Übung ersetzen', () => ersetzen(t), 'schlicht'), knopf('Übung hinzufügen', () => uebungWaehlen('Übung hinzufügen', (x2) => fuegeHinzu(t, x2), new Set(t.uebungen.map((y) => y.uebung))), 'schlicht'), !fertig && knopf('Überspringen', async () => { await setzeEintrag(t, { uebersprungen: true }, false); await (letzte ? zeige() : gehe(pos + 1)); }, 'schlicht')));
 }
 function steller(name, feld, schritt) {
   const id = `f-${feld}`;
@@ -170,7 +183,7 @@ async function speichereSatz(t, e, u) {
   if (x.schmerz > 0 && !x.schmerzregion) throw new Error('Wähle noch die Stelle, an der es schmerzt.');
   await db.speichere('saetze', { training: t.id, datum: t.beginn.slice(0, 10), uebung: e.uebung, uebung_name: u.name, satz_nr: x.satz_nr, gewicht: x.gewicht, wdh: x.wdh, rir: x.rir, schmerz: x.schmerz, schmerzregion: x.schmerz > 0 ? x.schmerzregion : '', notiz: x.notiz.trim() });
   if (e.uebersprungen) await setzeEintrag(t, { uebersprungen: false }, false);
-  pauseBis = Date.now() + (e.pause_sek || 90) * 1000; entwurf = null; $('hinweis').replaceChildren();
+  pauseBis = Date.now() + (e.pause_sek || 90) * 1000; entwurf = null; HINWEIS.replaceChildren();
   await zeige(); scrollTo(0, 0); uhr();
 }
 async function loescheSatz(t, e, s) {
@@ -183,27 +196,30 @@ async function setzeEintrag(t, neu, malen = true) {
   await db.speichere('trainings', { ...akt, uebungen: akt.uebungen.map((y, i) => (i === pos ? { ...y, ...neu } : y)) });
   entwurf = null; if (malen) await zeige(); else await lade();
 }
+async function fuegeHinzu(t, u) {
+  const akt = D.trainings.find((y) => y.id === t.id), l = [...akt.uebungen];
+  l.splice(pos + 1, 0, neuerEintrag(u));
+  await db.speichere('trainings', { ...akt, uebungen: l }); await lade(); await gehe(pos + 1);
+}
 function ersetzen(t) {
   const e = t.uebungen[pos], u = uebung(e.uebung), drin = new Set(t.uebungen.map((y) => y.uebung));
-  const frei = lebt(D.uebungen).filter((x) => x.status !== 'gesperrt' && !drin.has(x.id));
-  const nah = frei.filter((x) => (u.alternativen || []).includes(x.id) || x.muskelgruppe === u.muskelgruppe);
-  const rest = frei.filter((x) => !nah.includes(x)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  const wahl = (l) => h('div', { class: 'wahl' }, l.map((x) => knopf(x.name, async () => {
-    const neu = { ...e, uebung: x.id, startgewicht: null, uebersprungen: false };
-    if (saetzeVon(t, e).length) { // Schon Sätze gemacht: alte Übung bleibt mit den geschafften Sätzen stehen.
-      const l2 = [...t.uebungen]; l2[pos] = { ...e, saetze: saetzeVon(t, e).length }; l2.splice(pos + 1, 0, neu);
-      await db.speichere('trainings', { ...t, uebungen: l2 }); zu(); await lade(); await gehe(pos + 1);
-    } else { await setzeEintrag(t, neu); zu(); }
-  })));
-  dialog(h('h1', {}, 'Übung ersetzen'), h('p', { class: 'leise' }, 'Gilt nur für heute. Beginne leicht.'), nah.length > 0 ? h('h2', {}, 'Passende Alternativen') : '', nah.length > 0 ? wahl(nah) : h('p', {}, 'Für diese Übung ist keine direkte Alternative hinterlegt.'),
-    h('details', {}, h('summary', {}, 'Alle anderen Übungen'), wahl(rest)), h('div', { class: 'zeile' }, knopf('Zurück', zu)));
+  const nah = lebt(D.uebungen).filter((x) => x.status !== 'gesperrt' && !drin.has(x.id) && ((u.alternativen || []).includes(x.id) || x.muskelgruppe === u.muskelgruppe));
+  const nimm = async (x) => {
+    const neu = { ...e, uebung: x.id, startgewicht: null, uebersprungen: false }, schon = saetzeVon(t, e).length;
+    if (!schon) return setzeEintrag(t, neu);
+    const l = [...t.uebungen]; l[pos] = { ...e, saetze: schon }; l.splice(pos + 1, 0, neu); // geschaffte Sätze bleiben stehen
+    await db.speichere('trainings', { ...t, uebungen: l }); await lade(); await gehe(pos + 1);
+  };
+  dialog(h('h1', {}, 'Übung ersetzen'), h('p', { class: 'leise' }, 'Gilt nur für heute. Beginne leicht.'),
+    nah.length > 0 ? h('div', { class: 'wahl' }, nah.map((x) => knopf(x.name, async () => { zu(); await nimm(x); }))) : h('p', {}, 'Für diese Übung ist keine direkte Alternative hinterlegt.'),
+    h('div', { class: 'zeile' }, knopf('Zurück', zu), knopf('Alle Übungen', () => uebungWaehlen('Übung ersetzen', nimm, drin))));
 }
 function beenden(t) {
   const n = lebt(D.saetze).filter((s) => s.training === t.id).length;
   dialog(h('h1', {}, 'Training beenden'), h('p', {}, `${n} Sätze sind gespeichert.`), h('div', { class: 'wahl' },
     knopf('Später fortsetzen', async () => { zu(); trainingId = null; bereich = 'heute'; await zeige(); }),
-    n > 0 && knopf('Als erledigt abschließen, weiter mit der nächsten Einheit', async () => { zu(); await abschliessen(t, 'abgeschlossen'); }),
-    knopf(n > 0 ? 'Abbrechen, diese Einheit kommt noch einmal' : 'Verwerfen', async () => { zu(); await abschliessen(t, 'abgebrochen'); }),
+    n > 0 && knopf(t.plan ? 'Als erledigt abschließen, weiter mit der nächsten Einheit' : 'Training abschließen', async () => { zu(); await abschliessen(t, 'abgeschlossen'); }),
+    (t.plan || !n) && knopf(n > 0 ? 'Abbrechen, diese Einheit kommt noch einmal' : 'Verwerfen', async () => { zu(); await abschliessen(t, 'abgebrochen'); }),
     knopf('Zurück zum Training', zu)));
 }
 async function abschliessen(t, status) {
@@ -272,7 +288,7 @@ function mehr() {
       knopf('Wiederherstellen', () => frage('Aus dem Backup laden?', 'Fehlende und neuere Einträge kommen auf dieses Handy. Neuere Einträge auf dem Handy bleiben erhalten.', 'Laden', async () => { const n = await backup.stelleWiederHer(); await zeige(); melde(n ? `${n} Einträge geladen.` : 'Alles war schon vorhanden.'); }))), h('details', {}, h('summary', {}, 'Verbindung ändern'), formular)] : formular,
     h('h2', {}, 'Datei'), h('p', { class: 'leise' }, 'Zweites Backup zum Selbstablegen. Die Datei enthält persönliche Daten.'),
     h('div', { class: 'zeile' }, knopf('Exportieren', async () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await db.exportiere())], { type: 'application/json' })), download: `trainingscoach-backup-${new Date().toISOString().slice(0, 10)}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }), dateiKnopf('Datei laden')),
-    h('p', { class: 'leise klein' }, 'Version 1.0.0')];
+    h('p', { class: 'leise klein' }, 'Version 1.1.0')];
 }
 function backupStatus() { return D.backup ? h('p', {}, D.backup_ok ? `Zuletzt gesichert: ${new Date(D.backup_ok).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}. ${D.offen ? `${D.offen} Einträge warten.` : 'Alles gesichert.'}` : 'Noch nicht gesichert.', D.backup_fehler && ` Letzter Fehler: ${D.backup_fehler}`) : h('p', { class: 'leise' }, 'Folge der Anleitung und trage hier Adresse und Schlüssel ein.'); }
 

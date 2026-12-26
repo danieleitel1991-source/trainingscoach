@@ -1,8 +1,8 @@
 // Reine Rechen- und Regellogik. Kein Zugriff auf Bildschirm oder Speicher, dadurch einzeln testbar.
 
-export const TABELLEN = ['uebungen', 'plaene', 'plan_uebungen', 'trainings', 'saetze', 'beschwerden', 'einstellungen'];
+export const TABELLEN = ['uebungen', 'plaene', 'plan_uebungen', 'trainings', 'saetze', 'beschwerden', 'einstellungen', 'aktivitaeten'];
 export const FORMAT = 'trainingscoach';
-export const DATENVERSION = 1;
+export const DATENVERSION = 2;
 
 const lebt = (x) => x && !x.geloescht;
 
@@ -10,7 +10,7 @@ const lebt = (x) => x && !x.geloescht;
 export function naechsterPlan(plaene, trainings) {
   const aktiv = plaene.filter((p) => lebt(p) && p.aktiv).sort((a, b) => a.position - b.position);
   if (!aktiv.length) return null;
-  const letztes = letztesTraining(trainings);
+  const letztes = letztesTraining(trainings.filter((t) => t.plan)); // freies Training verschiebt die Reihenfolge nicht
   if (!letztes) return aktiv[0];
   const i = aktiv.findIndex((p) => p.id === letztes.plan);
   return aktiv[(i + 1) % aktiv.length];
@@ -54,6 +54,21 @@ export function ruheHinweis(letztes, jetzt = new Date()) {
   if (!letztes) return null;
   return tageSeit(letztes.beginn, jetzt) < 2
     ? 'Dein letztes Training ist weniger als zwei Tage her. Jede Einheit trainiert den ganzen Körper, ein freier Tag dazwischen hilft.' : null;
+}
+
+/** Harte Aktivität von heute oder gestern. */
+export function aktivHinweis(liste, jetzt = new Date()) {
+  const a = liste.filter((x) => lebt(x) && x.anstrengung === 'Hart' && tageSeit(x.datum, jetzt) < 2).sort((x, y) => y.datum.localeCompare(x.datum))[0];
+  return a ? `${tageSeit(a.datum, jetzt) < 1 ? 'Heute' : 'Gestern'} war ${a.art} hart. Trainiere leichter oder warte einen Tag, wenn du das noch spürst.` : null;
+}
+
+/** Montag bis Sonntag mit abgeschlossenen Trainings und Aktivitäten. */
+export function woche(trainings, aktivitaeten, jetzt = new Date()) {
+  const heute = (jetzt.getDay() + 6) % 7, tage = Array.from({ length: 7 }, () => ({ kraft: [], aktiv: [] }));
+  const lege = (art, x, wann) => { const n = heute - tageSeit(wann, jetzt); if (n >= 0 && n <= heute) tage[n][art].push(x); };
+  for (const t of trainings) if (lebt(t) && t.status === 'abgeschlossen') lege('kraft', t, t.beginn);
+  for (const a of aktivitaeten) if (lebt(a)) lege('aktiv', a, a.datum);
+  return { heute, tage };
 }
 
 /** Starke Beschwerden der letzten drei Tage. */

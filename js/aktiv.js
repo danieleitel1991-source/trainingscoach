@@ -1,0 +1,114 @@
+// Aktivitäten, spontane Übungen, freies Training, Wochenansicht und Zeichnungen.
+import * as db from './db.js';
+import * as L from './logik.js';
+import { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne } from './app.js';
+
+const svg = (code) => { const t = document.createElement('template'); t.innerHTML = code; return t.content.firstElementChild; };
+const STRICHE = {
+  heute: '<path d="M2 12h20M6 6v12M9 8v8M15 8v8M18 6v12"/>', plan: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+  beschwerden: '<path d="M3 12h4l3-7 4 14 3-7h4"/>', mehr: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  Schwimmen: '<path d="M2 16q2.5-2.5 5 0t5 0 5 0 5 0M2 20q2.5-2.5 5 0t5 0 5 0 5 0M6 12l5-5 6 5"/><circle cx="17.5" cy="6.500" r="2"/>',
+  Radfahren: '<circle cx="6" cy="16" r="4"/><circle cx="18" cy="16" r="4"/><path d="M6 16l4-8h5l3 8M10 8l4 8H6M14 5h2"/>',
+  Laufen: '<circle cx="15" cy="4.500" r="2"/><path d="M5 11l4-3 5 2-3 5 4 2v5M11 15l-2 3H5M14 10l2 2h3"/>',
+  Padel: '<path d="M14.500 3a6 6 0 0 1 4 10.500c-2 2-4.500 2-6.500 1.500L6 21l-3-3 6-6c-.5-2-.5-4.500 1.500-6.500a6 6 0 0 1 4-2.500z"/><path d="M13 8h.01M16 8h.01M13 11h.01M16 11h.01"/>',
+  Andere: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M10 2h4"/>', frei: '<path d="M12 5v14M5 12h14"/>',
+};
+export const symbol = (n) => svg(`<svg class="symbol" viewBox="0 0 24 24" aria-hidden="true">${STRICHE[n] || STRICHE.Andere}</svg>`);
+export const scheibe = () => svg('<svg class="scheibe" viewBox="0 0 200 200" aria-hidden="true"><circle class="s1" cx="100" cy="100" r="99"/><circle class="s2" cx="100" cy="100" r="86"/><circle class="s3" cx="100" cy="100" r="58"/><circle class="s4" cx="100" cy="100" r="34"/><circle class="s5" cx="100" cy="100" r="13"/></svg>');
+
+// ---------- Woche als beladene Hantel ----------
+export function wochenBlock() {
+  const w = L.woche(D.trainings, D.aktivitaeten);
+  const kraft = w.tage.reduce((n, t) => n + t.kraft.length, 0), aktiv = w.tage.reduce((n, t) => n + t.aktiv.length, 0);
+  const teile = w.tage.map((t, i) => {
+    const alle = [...t.kraft.map((k) => ({ p: D.plaene.find((x) => x.id === k.plan)?.position || 4, b: 13, h: 68 })), ...t.aktiv.map(() => ({ p: 4, b: 9, h: 42 }))].slice(0, 3);
+    let x = 25 + i * 50 - alle.reduce((n, a) => n + a.b + 2, -2) / 2;
+    return alle.map((a) => { const r = `<rect class="p${a.p}" x="${x}" y="${40 - a.h / 2}" width="${a.b}" height="${a.h}" rx="4"/>`; x += a.b + 2; return r; }).join('')
+      + `<text class="${i === w.heute ? 'jetzt' : ''}" x="${25 + i * 50}" y="96" text-anchor="middle">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][i]}</text>`;
+  }).join('');
+  const text = `${kraft} von 3 Krafteinheiten${aktiv ? `, ${aktiv} ${aktiv === 1 ? 'Aktivität' : 'Aktivitäten'}` : ''}`;
+  return h('section', { class: 'woche' }, h('div', { class: 'reihe' }, h('h2', {}, 'Diese Woche'), h('span', { class: 'leise klein' }, text)),
+    svg(`<svg viewBox="0 0 350 100" role="img" aria-label="${text}"><rect class="stange" x="2" y="37" width="346" height="6" rx="3"/>${teile}</svg>`));
+}
+
+// ---------- Aktivitäten ----------
+export const aktivReihe = () => h('section', {}, h('h2', {}, 'Etwas anderes gemacht?'), h('div', { class: 'kacheln' },
+  ['Schwimmen', 'Padel', 'Radfahren', 'Laufen', 'Andere'].map((a) => h('button', { type: 'button', onclick: () => aktivitaetNeu(a) }, symbol(a), a)),
+  h('button', { type: 'button', onclick: () => freiesTraining() }, symbol('frei'), 'Freies Training')));
+
+export function aktivText(a) {
+  const strecke = a.distanz_km ? (a.art === 'Schwimmen' ? `${Math.round(a.distanz_km * 1000)} m` : `${L.kg(a.distanz_km)} km`) : '';
+  return [`${a.dauer_min} Minuten`, strecke, a.anstrengung && a.anstrengung.toLowerCase(), a.notiz].filter(Boolean).join(', ');
+}
+
+function aktivitaetNeu(art) {
+  const heute = new Date(); const iso = new Date(heute - heute.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  const x = { anstrengung: 'Mittel' }, meter = art === 'Schwimmen';
+  const name = h('input', { id: 'a-name', placeholder: 'z. B. Wandern, Yoga, Fußball' });
+  const tag = h('input', { id: 'a-tag', type: 'date', value: iso, max: iso });
+  const dauer = h('input', { id: 'a-dauer', inputmode: 'numeric', value: '60', onfocus: (e) => e.target.select() });
+  const weg = h('input', { id: 'a-weg', inputmode: 'decimal' }), notiz = h('input', { id: 'a-notiz' });
+  const um = (d) => () => { dauer.value = String(Math.max(5, (L.zahl(dauer.value) || 0) + d)); };
+  dialog(h('h1', {}, art === 'Andere' ? 'Aktivität eintragen' : `${art} eintragen`),
+    art === 'Andere' && [h('label', { for: 'a-name' }, 'Was hast du gemacht?'), name],
+    h('label', { for: 'a-dauer' }, 'Dauer in Minuten'), h('div', { class: 'stell' }, h('button', { type: 'button', 'aria-label': 'Dauer verringern', onclick: um(-5) }, '−'), dauer, h('button', { type: 'button', 'aria-label': 'Dauer erhöhen', onclick: um(5) }, '+')),
+    h('label', {}, 'Wie anstrengend?'), chips(['Leicht', 'Mittel', 'Hart'], () => x.anstrengung, (w) => { if (w) x.anstrengung = w; }, 'Anstrengung'),
+    h('label', { for: 'a-tag' }, 'Wann?'), tag,
+    art !== 'Padel' && [h('label', { for: 'a-weg' }, `Strecke in ${meter ? 'Metern' : 'Kilometern'} (freiwillig)`), weg],
+    h('label', { for: 'a-notiz' }, 'Notiz (freiwillig)'), notiz,
+    h('div', { class: 'zeile' }, knopf('Zurück', zu), knopf('Eintragen', async () => {
+      const was = art === 'Andere' ? name.value.trim() : art, min = L.zahl(dauer.value), strecke = weg.value.trim() ? L.zahl(weg.value) : null;
+      if (!was) throw new Error('Trage ein, was du gemacht hast.');
+      if (!min || min > 1440) throw new Error('Trage eine Dauer zwischen 1 und 1440 Minuten ein.');
+      if (!tag.value || tag.value > iso) throw new Error('Wähle heute oder einen früheren Tag.');
+      if (weg.value.trim() && !strecke) throw new Error('Trage die Strecke als Zahl ein.');
+      await db.speichere('aktivitaeten', { datum: tag.value, art: was, dauer_min: min, anstrengung: x.anstrengung, distanz_km: strecke && meter ? strecke / 1000 : strecke, notiz: notiz.value.trim() });
+      zu(); await zeige(); melde(`${was} eingetragen.`);
+    }, 'ton')));
+}
+
+// ---------- Spontane Übungen ----------
+export const neuerEintrag = (u) => ({ uebung: u.id, saetze: 3, wdh_von: 8, wdh_bis: 12, pause_sek: 90, startgewicht: null, uebersprungen: false });
+
+/** Übungsauswahl mit Suche. Ruft f(uebung) auf. */
+export function uebungWaehlen(titel, f, drin = new Set()) {
+  const alle = lebt(D.uebungen).filter((u) => u.status !== 'gesperrt' && !drin.has(u.id)).sort((a, b) => (a.muskelgruppe || '').localeCompare(b.muskelgruppe || '', 'de') || a.name.localeCompare(b.name, 'de'));
+  const liste = h('div');
+  const suche = h('input', { type: 'search', 'aria-label': 'Übung suchen', placeholder: 'Übung oder Muskel suchen', oninput: () => male() });
+  const male = () => {
+    const q = suche.value.trim().toLowerCase(); let gruppe = null;
+    const treffer = alle.filter((u) => `${u.name} ${u.muskelgruppe}`.toLowerCase().includes(q));
+    liste.replaceChildren(...treffer.flatMap((u) => { const kopf = u.muskelgruppe !== gruppe && h('h2', {}, u.muskelgruppe || 'Andere'); gruppe = u.muskelgruppe; return [kopf, knopf(u.name, async () => { zu(); await f(u); }, 'eintrag')].filter(Boolean); }),
+      treffer.length ? '' : h('p', { class: 'leise' }, 'Nichts gefunden. Lege die Übung einfach selbst an.'));
+  };
+  male();
+  dialog(h('h1', {}, titel), suche, knopf('Eigene Übung anlegen', () => eigeneUebung(suche.value.trim(), titel, f, drin), 'breit'), liste, h('div', { class: 'zeile unten' }, knopf('Zurück', zu)));
+}
+
+const ARTEN = { 'Maschine oder Kabel': 'geraet', Kurzhanteln: 'je_hantel', Langhantel: 'gesamt', Körpergewicht: 'koerpergewicht' };
+function eigeneUebung(vorschlag, titel, f, drin) {
+  const x = { art: 'Maschine oder Kabel' };
+  const name = h('input', { id: 'u-name', value: vorschlag });
+  const muskel = h('select', { id: 'u-muskel' }, [...new Set(lebt(D.uebungen).map((u) => u.muskelgruppe).filter(Boolean)), 'Bauch', 'Unterer Rücken'].filter((m, i, l) => l.indexOf(m) === i).sort((a, b) => a.localeCompare(b, 'de')).map((m) => h('option', { value: m }, m)), h('option', { value: 'Andere' }, 'Andere'));
+  const seite = h('input', { type: 'checkbox' });
+  dialog(h('h1', {}, 'Eigene Übung'), h('label', { for: 'u-name' }, 'Name'), name, h('label', { for: 'u-muskel' }, 'Muskelgruppe'), muskel,
+    h('label', {}, 'Womit?'), chips(Object.keys(ARTEN), () => x.art, (w) => { if (w) x.art = w; }, 'Womit?'),
+    h('label', { class: 'haken' }, seite, h('span', {}, 'Jede Seite einzeln')),
+    h('div', { class: 'zeile' }, knopf('Zurück', () => uebungWaehlen(titel, f, drin)), knopf('Anlegen', async () => {
+      const n = name.value.trim(); if (!n) throw new Error('Gib der Übung einen Namen.');
+      const da = lebt(D.uebungen).find((u) => u.name.toLowerCase() === n.toLowerCase());
+      if (da) throw new Error(da.status === 'gesperrt' ? `${da.name} ist gesperrt, weil sie Beschwerden ausgelöst hat.` : `${da.name} gibt es schon. Wähle sie in der Liste.`);
+      const g = ARTEN[x.art];
+      const u = await db.speichere('uebungen', { name: n, muskelgruppe: muskel.value, geraet: x.art, gewichtsart: g, schritt: g === 'je_hantel' ? 1 : 2.5, hinweis: '', alternativen: [], status: 'aktiv', einseitig: seite.checked });
+      await lade(); zu(); await f(u);
+    }, 'ton')));
+}
+
+export function freiesTraining() {
+  uebungWaehlen('Womit fängst du an?', async (u) => {
+    if (lebt(D.trainings).some((t) => t.status === 'laeuft')) throw new Error('Es läuft schon ein Training. Schließe es zuerst ab.');
+    navigator.storage?.persist?.();
+    const t = await db.speichere('trainings', { plan: null, plan_name: 'Freies Training', beginn: new Date().toISOString(), ende: null, status: 'laeuft', notiz: '', uebungen: [neuerEintrag(u)] });
+    await lade(); await oeffne(t);
+  });
+}
