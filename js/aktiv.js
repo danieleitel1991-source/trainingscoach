@@ -6,6 +6,7 @@ import { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne } from
 const svg = (code) => { const t = document.createElement('template'); t.innerHTML = code; return t.content.firstElementChild; };
 const STRICHE = {
   heute: '<path d="M2 12h20M6 6v12M9 8v8M15 8v8M18 6v12"/>', plan: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+  coach: '<path d="M4 5h16v11H11l-5 4v-4H4z"/><path d="M8 9h8M8 12h5"/>',
   beschwerden: '<path d="M3 12h4l3-7 4 14 3-7h4"/>', mehr: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   Schwimmen: '<path d="M2 16q2.5-2.5 5 0t5 0 5 0 5 0M2 20q2.5-2.5 5 0t5 0 5 0 5 0M6 12l5-5 6 5"/><circle cx="17.5" cy="6.500" r="2"/>',
   Radfahren: '<circle cx="6" cy="16" r="4"/><circle cx="18" cy="16" r="4"/><path d="M6 16l4-8h5l3 8M10 8l4 8H6M14 5h2"/>',

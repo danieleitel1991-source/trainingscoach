@@ -3,8 +3,9 @@ import * as db from './db.js';
 import * as L from './logik.js';
 import * as backup from './backup.js';
 import { symbol, scheibe, wochenBlock, aktivReihe, aktivText, neuerEintrag, uebungWaehlen } from './aktiv.js';
+import { coach } from './coach.js';
 
-export { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne };
+export { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne, notfall };
 
 const $ = (id) => document.getElementById(id);
 const HINWEIS = $('hinweis');
@@ -54,16 +55,16 @@ const WARNZEICHEN = 'Taubheit im Schritt oder an der Innenseite der Oberschenkel
 // ---------- Ablauf ----------
 async function lade() {
   for (const t of L.TABELLEN) D[t] = await db.alle(t);
-  for (const k of ['backup', 'backup_ok', 'backup_fehler']) D[k] = await db.meta(k);
+  for (const k of ['backup', 'backup_ok', 'backup_fehler', 'coach']) D[k] = await db.meta(k);
   D.offen = (await db.offene()).length;
 }
 async function zeige(neuLaden = true) {
   if (neuLaden) await lade();
   const t = trainingId && D.trainings.find((x) => x.id === trainingId && x.status === 'laeuft');
   if (!t) trainingId = null;
-  $('inhalt').replaceChildren(...[t ? training(t) : { heute, plan: planSeite, beschwerden, mehr }[bereich]()].flat(9).filter(Boolean));
+  $('inhalt').replaceChildren(...[t ? training(t) : { heute, plan: planSeite, coach, beschwerden, mehr }[bereich]()].flat(9).filter(Boolean));
   $('leiste').style.display = t ? 'none' : '';
-  $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['beschwerden', 'Beschwerden'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': bereich === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, symbol(k), n)));
+  $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['coach', 'Coach'], ['beschwerden', 'Beschwerden'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': bereich === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, symbol(k), n)));
   const held = document.querySelector('.held');
   document.querySelector('meta[name=theme-color]').content = held ? getComputedStyle(held).backgroundColor : '#e6eaee';
 }
@@ -119,7 +120,7 @@ async function starte(p) {
   if (lebt(D.trainings).some((t) => t.status === 'laeuft')) throw new Error('Es läuft schon ein Training.');
   navigator.storage?.persist?.();
   const t = await db.speichere('trainings', { plan: p.id, plan_name: p.name, beginn: new Date().toISOString(), ende: null, status: 'laeuft', notiz: '',
-    uebungen: eintraege(p.id).map((e) => ({ uebung: e.uebung, saetze: e.saetze, wdh_von: e.wdh_von, wdh_bis: e.wdh_bis, pause_sek: e.pause_sek, startgewicht: e.startgewicht ?? null, uebersprungen: false })) });
+    uebungen: eintraege(p.id).map((e) => ({ uebung: e.uebung, saetze: e.saetze, wdh_von: e.wdh_von, wdh_bis: e.wdh_bis, pause_sek: e.pause_sek, startgewicht: e.startgewicht ?? null, vorgabe: e.vorgabe ?? null, uebersprungen: false })) });
   await lade(); await oeffne(t);
 }
 const saetzeVon = (t, e) => lebt(D.saetze).filter((s) => s.training === t.id && s.uebung === e.uebung).sort((a, b) => a.satz_nr - b.satz_nr);
@@ -134,7 +135,7 @@ function training(t) {
   const e = t.uebungen[pos], u = uebung(e.uebung), bisher = saetzeVon(t, e);
   const alt = L.letzteSaetze(e.uebung, D.trainings, D.saetze, t.id);
   const schluessel = `${e.uebung}/${bisher.length}`;
-  if (entwurf?.schluessel !== schluessel) entwurf = { schluessel, ...L.vorbelegung(e, u, bisher, alt.saetze), rir: null, schmerz: null, schmerzregion: '', notiz: '' };
+  if (entwurf?.schluessel !== schluessel) entwurf = { schluessel, ...L.vorbelegung(e, u, bisher, alt.saetze, alt.datum), rir: null, schmerz: null, schmerzregion: '', notiz: '' };
   const x = entwurf, koerper = u.gewichtsart === 'koerpergewicht';
   const altSchmerz = alt.saetze.filter((s) => s.schmerz > 0).sort((a, b) => b.schmerz - a.schmerz)[0];
   const jetztSchmerz = L.schmerzHinweis(Math.max(0, ...bisher.map((s) => s.schmerz || 0)));
@@ -158,6 +159,7 @@ function training(t) {
       h('h1', {}, u.name), h('p', {}, `${e.saetze} Sätze mit ${e.wdh_von} bis ${e.wdh_bis} Wiederholungen`)),
     !bisher.length && u.hinweis && h('p', { class: 'klein hinweis' }, u.hinweis),
     h('p', { class: 'zuletzt' }, h('small', {}, alt.datum ? `Zuletzt, ${datum(alt.datum)}` : 'Noch keine Werte in der App'), alt.datum ? satzText(alt.saetze, u) : e.startgewicht != null ? `Start mit ${L.kg(e.startgewicht)} kg` : koerper ? 'Körpergewicht' : 'Leicht beginnen und herantasten'),
+    L.gueltigeVorgabe(e, alt.datum) != null && h('p', {}, h('strong', {}, `Vorgabe für heute: ${L.kg(e.vorgabe.gewicht)} kg`)),
     altSchmerz && h('div', { class: 'meldung' }, h('p', {}, `Letztes Mal Schmerz ${altSchmerz.schmerz}/10${altSchmerz.schmerzregion ? ` (${altSchmerz.schmerzregion})` : ''}. Heute nicht steigern.`)),
     jetztSchmerz && h('div', { class: `meldung ${jetztSchmerz.stufe}` }, h('p', {}, jetztSchmerz.text)),
     bisher.length > 0 && h('ul', { class: 'liste' }, bisher.map((s) => h('li', { class: 'reihe' }, h('span', { class: 'wert' }, `Satz ${s.satz_nr}: ${L.gewichtText(s, u)} × ${s.wdh}${s.schmerz ? `, Schmerz ${s.schmerz}` : ''}`), knopf('Löschen', () => frage('Satz löschen?', `Satz ${s.satz_nr} wird entfernt.`, 'Löschen', () => loescheSatz(t, e, s)), 'schlicht')))),
@@ -205,7 +207,7 @@ function ersetzen(t) {
   const e = t.uebungen[pos], u = uebung(e.uebung), drin = new Set(t.uebungen.map((y) => y.uebung));
   const nah = lebt(D.uebungen).filter((x) => x.status !== 'gesperrt' && !drin.has(x.id) && ((u.alternativen || []).includes(x.id) || x.muskelgruppe === u.muskelgruppe));
   const nimm = async (x) => {
-    const neu = { ...e, uebung: x.id, startgewicht: null, uebersprungen: false }, schon = saetzeVon(t, e).length;
+    const neu = { ...e, uebung: x.id, startgewicht: null, vorgabe: null, uebersprungen: false }, schon = saetzeVon(t, e).length;
     if (!schon) return setzeEintrag(t, neu);
     const l = [...t.uebungen]; l[pos] = { ...e, saetze: schon }; l.splice(pos + 1, 0, neu); // geschaffte Sätze bleiben stehen
     await db.speichere('trainings', { ...t, uebungen: l }); await lade(); await gehe(pos + 1);
@@ -288,7 +290,7 @@ function mehr() {
       knopf('Wiederherstellen', () => frage('Aus dem Backup laden?', 'Fehlende und neuere Einträge kommen auf dieses Handy. Neuere Einträge auf dem Handy bleiben erhalten.', 'Laden', async () => { const n = await backup.stelleWiederHer(); await zeige(); melde(n ? `${n} Einträge geladen.` : 'Alles war schon vorhanden.'); }))), h('details', {}, h('summary', {}, 'Verbindung ändern'), formular)] : formular,
     h('h2', {}, 'Datei'), h('p', { class: 'leise' }, 'Zweites Backup zum Selbstablegen. Die Datei enthält persönliche Daten.'),
     h('div', { class: 'zeile' }, knopf('Exportieren', async () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await db.exportiere())], { type: 'application/json' })), download: `trainingscoach-backup-${new Date().toISOString().slice(0, 10)}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }), dateiKnopf('Datei laden')),
-    h('p', { class: 'leise klein' }, 'Version 1.1.0')];
+    h('p', { class: 'leise klein' }, 'Version 1.2.0')];
 }
 function backupStatus() { return D.backup ? h('p', {}, D.backup_ok ? `Zuletzt gesichert: ${new Date(D.backup_ok).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}. ${D.offen ? `${D.offen} Einträge warten.` : 'Alles gesichert.'}` : 'Noch nicht gesichert.', D.backup_fehler && ` Letzter Fehler: ${D.backup_fehler}`) : h('p', { class: 'leise' }, 'Folge der Anleitung und trage hier Adresse und Schlüssel ein.'); }
 
@@ -304,7 +306,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hatte && !neu) { neu = true; location.reload(); } });
   navigator.serviceWorker.register('sw.js').then((r) => {
     const biete = () => r.waiting && navigator.serviceWorker.controller && melde('Neue Version verfügbar.', knopf('Laden', () => r.waiting.postMessage('aktualisieren')), 0);
-    biete(); r.addEventListener('updatefound', () => r.installing?.addEventListener('statechange', biete));
+    const achte = () => r.installing?.addEventListener('statechange', biete);
+    biete(); achte(); r.addEventListener('updatefound', achte);
   }).catch((e) => console.error(e));
 }
 zeige().then(() => baldSichern(1500)).catch((e) => { console.error(e); $('inhalt').textContent = 'Der Speicher konnte nicht geöffnet werden. Nutze die App nicht im Inkognito-Modus. ' + e.message; });

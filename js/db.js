@@ -27,15 +27,20 @@ export async function setzeMeta(k, v) {
 let beiAenderung = () => {};
 export const onAenderung = (f) => { beiAenderung = f; };
 
-export async function speichere(tabelle, daten) {
+export const speichere = async (tabelle, daten) => (await speichereAlle([[tabelle, daten]]))[0];
+
+/** Speichert mehrere Datensätze gemeinsam: alle oder keinen. */
+export async function speichereAlle(liste) {
+  if (!liste.length) return [];
   const jetzt = new Date().toISOString();
-  const z = { id: crypto.randomUUID(), erstellt_am: jetzt, geloescht: false, ...daten, geaendert_am: jetzt };
-  const t = (await db()).transaction([tabelle, 'offen'], 'readwrite', { durability: 'strict' });
-  t.objectStore(tabelle).put(z);
-  t.objectStore('offen').put({ k: `${tabelle}/${z.id}`, tabelle, id: z.id, stand: jetzt });
-  await fertig(t);
-  beiAenderung();
-  return z;
+  const t = (await db()).transaction([...new Set(liste.map((x) => x[0])), 'offen'], 'readwrite', { durability: 'strict' });
+  const fertige = liste.map(([tabelle, daten]) => {
+    const z = { id: crypto.randomUUID(), erstellt_am: jetzt, geloescht: false, ...daten, geaendert_am: jetzt };
+    t.objectStore(tabelle).put(z); t.objectStore('offen').put({ k: `${tabelle}/${z.id}`, tabelle, id: z.id, stand: jetzt });
+    return z;
+  });
+  await fertig(t); beiAenderung();
+  return fertige;
 }
 
 /** Übernimmt neuere Datensätze aus Datei oder Backup. Alles oder nichts. */

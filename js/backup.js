@@ -5,9 +5,9 @@ const PAKET = 200;
 let laeuft = null;
 let nochmal = false;
 
-async function rufe(ziel, daten) {
+async function rufe(ziel, daten, ms = 45000) {
   const stopp = new AbortController();
-  const uhr = setTimeout(() => stopp.abort(), 45000);
+  const uhr = setTimeout(() => stopp.abort(), ms);
   try {
     // text/plain vermeidet eine Voranfrage des Browsers, die Apps Script nicht beantworten kann.
     const r = await fetch(ziel.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ schluessel: ziel.schluessel, ...daten }), signal: stopp.signal });
@@ -16,7 +16,7 @@ async function rufe(ziel, daten) {
     if (!a.ok) throw new Error(a.fehler || 'Backup abgelehnt.');
     return a;
   } catch (e) {
-    if (e.name === 'AbortError' || e instanceof TypeError) throw new Error('Keine Verbindung zum Backup.');
+    if (e.name === 'AbortError' || e instanceof TypeError) throw new Error('Keine Verbindung zu deinem Google-Skript.');
     throw e;
   } finally { clearTimeout(uhr); }
 }
@@ -66,4 +66,11 @@ export async function stelleWiederHer() {
   if (!ziel) throw new Error('Verbinde zuerst das Backup.');
   const a = await rufe(ziel, { aktion: 'laden' });
   return db.uebernehme({ format: a.format, version: a.version, tabellen: a.tabellen }, false);
+}
+
+/** Leitet eine Anfrage über das eigene Google-Skript an Gemini. Der Gemini-Schlüssel bleibt dort. */
+export async function frageKi(anfrage) {
+  const ziel = await db.meta('backup');
+  if (!ziel) throw new Error('Verbinde zuerst das Backup.');
+  return (await rufe(ziel, { aktion: 'ki', anfrage }, 120000)).text;
 }

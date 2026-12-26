@@ -30,13 +30,16 @@ export function letzteSaetze(uebungId, trainings, saetze, ohneTraining) {
   return { datum: zeit.get(neu), saetze: passend.filter((s) => s.training === neu).sort((a, b) => a.satz_nr - b.satz_nr) };
 }
 
+/** Bestätigte Gewichtsvorgabe des Coachs. Gilt, bis die Übung danach einmal trainiert wurde. */
+export const gueltigeVorgabe = (eintrag, letztesDatum) => (eintrag.vorgabe && (!letztesDatum || eintrag.vorgabe.am > letztesDatum) ? eintrag.vorgabe.gewicht : null);
+
 /** Vorausgefüllte Werte für den nächsten Satz. Nie eine automatische Steigerung. */
-export function vorbelegung(eintrag, uebung, bisher, letzte) {
+export function vorbelegung(eintrag, uebung, bisher, letzte, letztesDatum = null) {
   const nr = bisher.length + 1;
   const vorher = bisher[bisher.length - 1];
   const damals = letzte[nr - 1] || letzte[letzte.length - 1];
   const koerper = uebung.gewichtsart === 'koerpergewicht';
-  const gewicht = vorher ? vorher.gewicht : damals ? damals.gewicht : eintrag.startgewicht ?? (koerper ? 0 : null);
+  const gewicht = vorher ? vorher.gewicht : gueltigeVorgabe(eintrag, letztesDatum) != null ? eintrag.vorgabe.gewicht : damals ? damals.gewicht : eintrag.startgewicht ?? (koerper ? 0 : null);
   const wdh = damals && damals.gewicht === gewicht ? damals.wdh : vorher?.wdh ?? eintrag.wdh_von;
   return { satz_nr: nr, gewicht, wdh };
 }
