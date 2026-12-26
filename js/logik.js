@@ -1,8 +1,8 @@
 // Reine Rechen- und Regellogik. Kein Zugriff auf Bildschirm oder Speicher, dadurch einzeln testbar.
 
-export const TABELLEN = ['uebungen', 'plaene', 'plan_uebungen', 'trainings', 'saetze', 'beschwerden', 'einstellungen', 'aktivitaeten'];
+export const TABELLEN = ['uebungen', 'plaene', 'plan_uebungen', 'trainings', 'saetze', 'beschwerden', 'einstellungen', 'aktivitaeten', 'koerperdaten'];
 export const FORMAT = 'trainingscoach';
-export const DATENVERSION = 2;
+export const DATENVERSION = 3;
 
 const lebt = (x) => x && !x.geloescht;
 
@@ -33,7 +33,7 @@ export function letzteSaetze(uebungId, trainings, saetze, ohneTraining) {
 /** Bestätigte Gewichtsvorgabe des Coachs. Gilt, bis die Übung danach einmal trainiert wurde. */
 export const gueltigeVorgabe = (eintrag, letztesDatum) => (eintrag.vorgabe && (!letztesDatum || eintrag.vorgabe.am > letztesDatum) ? eintrag.vorgabe.gewicht : null);
 
-/** Vorausgefüllte Werte für den nächsten Satz. Nie eine automatische Steigerung. */
+/** Vorausgefüllte Werte für den nächsten Satz. Nie eine automatische Steigerung, die schlägt auswertung.js nur vor. */
 export function vorbelegung(eintrag, uebung, bisher, letzte, letztesDatum = null) {
   const nr = bisher.length + 1;
   const vorher = bisher[bisher.length - 1];
@@ -51,6 +51,8 @@ export function schmerzHinweis(staerke) {
 }
 
 const tag = (iso) => { const d = new Date(iso); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
+/** Datum am Ort des Handys als JJJJ-MM-TT. */
+export const isoTag = (d = new Date()) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 export const tageSeit = (iso, jetzt = new Date()) => tag(jetzt) - tag(iso);
 
 export function ruheHinweis(letztes, jetzt = new Date()) {

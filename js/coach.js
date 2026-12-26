@@ -19,7 +19,7 @@ export function coach() {
       h('div', { class: 'wahl' }, vorschlaege.map((v) => knopf(v, () => { eingabe = v; feld.value = v; feld.focus(); })))],
     h('div', { class: 'chat', 'aria-live': 'polite' }, verlauf.map((m, i) => blase(m, i, verlauf)), sendet && h('div', { class: 'blase ki wartet' }, 'Der Coach denkt nach …')),
     h('div', { class: 'schreiben' }, feld, knopf('Senden', senden, 'ton', { disabled: sendet })),
-    h('p', { class: 'leise klein' }, 'Nachricht, Plan, Trainingswerte, Aktivitäten, Beschwerden und Notizen gehen an Google Gemini. Die KI kann sich irren und ersetzt keinen ärztlichen Rat.')];
+    h('p', { class: 'leise klein' }, 'Nachricht, Plan, Trainingswerte, Aktivitäten, Beschwerden und Notizen gehen an Google Gemini, dein Körpergewicht nicht. Die KI kann sich irren und ersetzt keinen ärztlichen Rat.')];
 }
 
 function blase(m, i, verlauf) {

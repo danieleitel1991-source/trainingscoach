@@ -2,15 +2,18 @@
 import * as db from './db.js';
 import * as L from './logik.js';
 import * as backup from './backup.js';
-import { symbol, scheibe, wochenBlock, aktivReihe, aktivText, neuerEintrag, uebungWaehlen } from './aktiv.js';
+import { svg, symbol, scheibe, wochenBlock, aktivReihe, aktivText, neuerEintrag, uebungWaehlen } from './aktiv.js';
 import { coach } from './coach.js';
+import * as A from './auswertung.js';
+import * as P from './pause.js';
+import { fortschritt, gewichtEintragen, rueckblick } from './fortschritt.js';
 
-export { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne, notfall };
+export { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne, notfall, datum, satzText };
 
 const $ = (id) => document.getElementById(id);
 const HINWEIS = $('hinweis');
 const REGIONEN = ['Unterer Rücken', 'Mittlerer Rücken', 'Knie rechts', 'Knie links', 'Schulter', 'Ellenbogen', 'Handgelenk', 'Nacken', 'Hüfte', 'Brust', 'Arme', 'Oberschenkel vorn', 'Beinrückseite', 'Waden', 'Andere Stelle'];
-let bereich = 'heute', trainingId = null, pos = 0, D = {}, entwurf = null, pauseBis = 0;
+let bereich = 'heute', trainingId = null, pos = 0, D = {}, entwurf = null;
 
 // ---------- Hilfen ----------
 function h(name, attr = {}, ...kinder) {
@@ -18,6 +21,7 @@ function h(name, attr = {}, ...kinder) {
   for (const [k, v] of Object.entries(attr)) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'style') e.style.cssText = v; // als Attribut von der Sicherheitsregel blockiert
     else if (k === 'value') e.value = v; else if (k === 'checked') e.checked = v;
     else e.setAttribute(k, v === true ? '' : v);
   }
@@ -55,16 +59,17 @@ const WARNZEICHEN = 'Taubheit im Schritt oder an der Innenseite der Oberschenkel
 // ---------- Ablauf ----------
 async function lade() {
   for (const t of L.TABELLEN) D[t] = await db.alle(t);
-  for (const k of ['backup', 'backup_ok', 'backup_fehler', 'coach']) D[k] = await db.meta(k);
-  D.offen = (await db.offene()).length;
+  for (const k of ['backup', 'backup_ok', 'backup_fehler', 'coach', 'geraet']) D[k] = await db.meta(k);
+  D.offen = (await db.offene()).length; P.einstellen(D.geraet);
 }
 async function zeige(neuLaden = true) {
   if (neuLaden) await lade();
   const t = trainingId && D.trainings.find((x) => x.id === trainingId && x.status === 'laeuft');
   if (!t) trainingId = null;
-  $('inhalt').replaceChildren(...[t ? training(t) : { heute, plan: planSeite, coach, beschwerden, mehr }[bereich]()].flat(9).filter(Boolean));
+  $('inhalt').replaceChildren(...[t ? training(t) : { heute, plan: planSeite, fortschritt, coach, beschwerden, mehr }[bereich]()].flat(9).filter(Boolean));
   $('leiste').style.display = t ? 'none' : '';
-  $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['coach', 'Coach'], ['beschwerden', 'Beschwerden'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': bereich === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, symbol(k), n)));
+  $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['fortschritt', 'Fortschritt'], ['coach', 'Coach'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': (bereich === 'beschwerden' ? 'heute' : bereich) === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, symbol(k), n)));
+  P.wach(!!t); P.male();
   const held = document.querySelector('.held');
   document.querySelector('meta[name=theme-color]').content = held ? getComputedStyle(held).backgroundColor : '#e6eaee';
 }
@@ -89,6 +94,7 @@ function heute() {
       !laeuft && knopf('Andere Einheit wählen', () => dialog(h('h1', {}, 'Welche Einheit?'), h('p', { class: 'leise' }, 'Danach geht es von dort aus der Reihe nach weiter.'), h('div', { class: 'wahl' }, plaeneSortiert().map((x) => knopf(x.name, async () => { zu(); await starte(x); }))), h('div', { class: 'zeile' }, knopf('Zurück', zu))), 'schlicht')),
     ruhe && h('div', { class: 'meldung' }, h('p', {}, ruhe)),
     stark.length > 0 && h('div', { class: 'meldung stopp' }, h('p', {}, h('strong', {}, 'Zuletzt stärkere Beschwerden: '), stark.map((b) => `${b.region} ${b.staerke}/10 (${vor(b.zeitpunkt)})`).join(', ')), h('p', {}, 'Trainiere leichter, ersetze betroffene Übungen oder nimm dir noch einen Tag Pause.')),
+    h('div', { class: 'zeile schnell' }, h('button', { type: 'button', onclick: tu(async () => { bereich = 'beschwerden'; await zeige(); scrollTo(0, 0); }) }, symbol('beschwerden'), 'Beschwerden'), h('button', { type: 'button', onclick: tu(gewichtEintragen) }, symbol('waage'), 'Körpergewicht')),
     wochenBlock(), aktivReihe(),
     zuletzt.length > 0 && [h('h2', {}, 'Zuletzt'), zuletzt.map((z) => z[1]())],
     backupZeile(),
@@ -102,7 +108,8 @@ function verlauf(t) {
   const s = lebt(D.saetze).filter((x) => x.training === t.id);
   const ids = [...new Set(s.map((x) => x.uebung))];
   return h('details', { class: 'streifen', 'data-pos': plan(t.plan)?.position || 4 }, h('summary', {}, `${datum(t.beginn)}: ${t.plan_name}, ${s.length} ${s.length === 1 ? 'Satz' : 'Sätze'}${t.status === 'abgebrochen' ? ' (abgebrochen)' : ''}`),
-    h('ul', { class: 'liste' }, ids.map((id) => { const u = uebung(id); return h('li', {}, u.name, h('div', { class: 'leise wert' }, satzText(s.filter((x) => x.uebung === id).sort((a, b) => a.satz_nr - b.satz_nr), u))); })));
+    h('ul', { class: 'liste' }, ids.map((id) => { const u = uebung(id); return h('li', {}, u.name, h('div', { class: 'leise wert' }, satzText(s.filter((x) => x.uebung === id).sort((a, b) => a.satz_nr - b.satz_nr), u))); })),
+    t.status === 'abgeschlossen' && s.length > 0 && knopf('Rückblick ansehen', () => rueckblick(t), 'schlicht'));
 }
 function satzText(s, u) {
   if (new Set(s.map((x) => x.gewicht)).size === 1) return `${L.gewichtText(s[0], u)} × ${s.map((x) => x.wdh).join(' / ')}`;
@@ -126,7 +133,9 @@ async function starte(p) {
 const saetzeVon = (t, e) => lebt(D.saetze).filter((s) => s.training === t.id && s.uebung === e.uebung).sort((a, b) => a.satz_nr - b.satz_nr);
 const istFertig = (t, e) => e.uebersprungen || saetzeVon(t, e).length >= e.saetze;
 async function oeffne(t) {
-  trainingId = t.id; pos = Math.max(0, t.uebungen.findIndex((e) => !istFertig(t, e))); entwurf = null; pauseBis = 0;
+  trainingId = t.id; pos = Math.max(0, t.uebungen.findIndex((e) => !istFertig(t, e))); entwurf = null;
+  const s = lebt(D.saetze).filter((x) => x.training === t.id).sort((a, b) => b.erstellt_am.localeCompare(a.erstellt_am))[0], sek = s && (t.uebungen.find((e) => e.uebung === s.uebung)?.pause_sek || 90);
+  if (s) P.starte(sek, +new Date(s.erstellt_am) + sek * 1000); else P.stopp(); // laufende Pause nach einem Neustart fortsetzen
   await zeige(); scrollTo(0, 0);
 }
 async function gehe(i) { pos = i; entwurf = null; await zeige(); scrollTo(0, 0); }
@@ -141,41 +150,61 @@ function training(t) {
   const jetztSchmerz = L.schmerzHinweis(Math.max(0, ...bisher.map((s) => s.schmerz || 0)));
   const fertig = istFertig(t, e), alleFertig = t.uebungen.every((y) => istFertig(t, y));
   const letzte = pos === t.uebungen.length - 1;
-  const weiter = letzte ? null : knopf('Nächste Übung', () => gehe(pos + 1), fertig && 'haupt');
+  const vorgabe = L.gueltigeVorgabe(e, alt.datum), heutige = lebt(D.saetze).filter((s) => s.training === t.id);
+  const tipp = !bisher.length && !e.uebersprungen && A.vorschlag({ eintrag: e, uebung: u, verlauf: A.historie(e.uebung, D.trainings, D.saetze, t.id), vorgabe, beschwerden: D.beschwerden, schmerzHeute: heutige.some((s) => s.schmerz > 0) });
+  const weiter = letzte ? null : knopf('Nächste Übung', () => gehe(pos + 1), fertig && !alleFertig && 'haupt');
+  const speichern = knopf(`Satz ${x.satz_nr} speichern`, () => speichereSatz(t, e, u), 'haupt'); speichern.append(h('small', { id: 'werte' }, werteText(u)));
   const satzForm = h('div', {},
     h('h2', {}, `Satz ${x.satz_nr}${x.satz_nr <= e.saetze ? ` von ${e.saetze}` : ' (zusätzlich)'}`),
     steller(koerper ? 'Zusatzgewicht (kg)' : u.gewichtsart === 'je_hantel' ? 'Gewicht je Hantel (kg)' : 'Gewicht (kg)', 'gewicht', u.schritt || 2.5),
     steller(u.einseitig ? 'Wiederholungen je Seite' : 'Wiederholungen', 'wdh', 1),
-    h('details', { open: x.rir != null || x.schmerz != null || !!x.notiz }, h('summary', {}, 'Schmerz, Reserve oder Notiz'),
+    h('details', { open: x.schmerz != null || !!x.notiz }, h('summary', {}, 'Schmerz oder Notiz'),
       h('label', {}, 'Schmerz (0 bis 10)'), chips([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], () => x.schmerz, (w) => { x.schmerz = w; }, 'Schmerz'),
       h('label', {}, 'Wo?'), regionWahl(x.schmerzregion, (w) => { x.schmerzregion = w; }),
-      h('label', {}, 'Wie viele Wiederholungen wären noch gegangen? (RIR)'), chips([0, 1, 2, 3, 4, 5], () => x.rir, (w) => { x.rir = w; }, 'RIR'),
       h('label', { for: 'notiz' }, 'Notiz'), h('input', { id: 'notiz', value: x.notiz, oninput: (ev) => { x.notiz = ev.target.value; } })),
-    h('div', { class: 'fuss' }, knopf(`Satz ${x.satz_nr} speichern`, () => speichereSatz(t, e, u), 'haupt')));
+    h('div', { class: 'fuss' }, speichern));
   return h('div', { class: 'einheit', 'data-pos': plan(t.plan)?.position || 4 },
     h('header', { class: 'held kurz' }, scheibe(),
       h('div', { class: 'reihe' }, h('span', {}, `${t.plan_name}, Übung ${pos + 1} von ${t.uebungen.length}`), knopf('Beenden', () => beenden(t), 'schlicht')),
       h('div', { class: 'punkte' }, t.uebungen.map((y, i) => h('button', { type: 'button', class: istFertig(t, y) && 'fertig', 'aria-current': i === pos && 'step', 'aria-label': `${i + 1}: ${uebung(y.uebung).name}`, onclick: tu(() => gehe(i)) }, h('span')))),
       h('h1', {}, u.name), h('p', {}, `${e.saetze} Sätze mit ${e.wdh_von} bis ${e.wdh_bis} Wiederholungen`)),
+    pausenBlock(t, u, bisher),
     !bisher.length && u.hinweis && h('p', { class: 'klein hinweis' }, u.hinweis),
     h('p', { class: 'zuletzt' }, h('small', {}, alt.datum ? `Zuletzt, ${datum(alt.datum)}` : 'Noch keine Werte in der App'), alt.datum ? satzText(alt.saetze, u) : e.startgewicht != null ? `Start mit ${L.kg(e.startgewicht)} kg` : koerper ? 'Körpergewicht' : 'Leicht beginnen und herantasten'),
-    L.gueltigeVorgabe(e, alt.datum) != null && h('p', {}, h('strong', {}, `Vorgabe für heute: ${L.kg(e.vorgabe.gewicht)} kg`)),
+    vorgabe != null && h('p', {}, h('strong', {}, `Vorgabe für heute: ${L.kg(vorgabe)} kg`)),
+    tipp && tippKarte(tipp, e),
     altSchmerz && h('div', { class: 'meldung' }, h('p', {}, `Letztes Mal Schmerz ${altSchmerz.schmerz}/10${altSchmerz.schmerzregion ? ` (${altSchmerz.schmerzregion})` : ''}. Heute nicht steigern.`)),
     jetztSchmerz && h('div', { class: `meldung ${jetztSchmerz.stufe}` }, h('p', {}, jetztSchmerz.text)),
-    bisher.length > 0 && h('ul', { class: 'liste' }, bisher.map((s) => h('li', { class: 'reihe' }, h('span', { class: 'wert' }, `Satz ${s.satz_nr}: ${L.gewichtText(s, u)} × ${s.wdh}${s.schmerz ? `, Schmerz ${s.schmerz}` : ''}`), knopf('Löschen', () => frage('Satz löschen?', `Satz ${s.satz_nr} wird entfernt.`, 'Löschen', () => loescheSatz(t, e, s)), 'schlicht')))),
-    h('div', { class: 'uhr', id: 'uhr', hidden: true }),
+    bisher.length > 0 && h('ul', { class: 'liste' }, bisher.map((s) => h('li', { class: 'reihe' }, h('span', { class: 'wert' }, `Satz ${s.satz_nr}: ${L.gewichtText(s, u)} × ${s.wdh}${s.rir != null ? `, ${s.rir >= 4 ? '4+' : s.rir} übrig` : ''}${s.schmerz ? `, Schmerz ${s.schmerz}` : ''}`), knopf('Löschen', () => frage('Satz löschen?', `Satz ${s.satz_nr} wird entfernt.`, 'Löschen', () => loescheSatz(t, e, s)), 'schlicht')))),
     jetztSchmerz?.stufe === 'stopp' && !fertig ? [knopf('Alternative wählen', () => ersetzen(t), 'haupt'), h('details', {}, h('summary', {}, 'Trotzdem einen Satz eintragen'), satzForm)]
       : e.uebersprungen ? h('div', { class: 'meldung' }, h('p', {}, 'Übersprungen'), knopf('Doch machen', () => setzeEintrag(t, { uebersprungen: false })))
       : fertig ? h('details', {}, h('summary', {}, 'Weiteren Satz eintragen'), satzForm) : satzForm,
     alleFertig && t.plan && h('p', { class: 'leise' }, 'Alle geplanten Übungen sind erledigt.'),
-    alleFertig && knopf('Training abschließen', () => abschliessen(t, 'abgeschlossen'), 'haupt'),
-    h('div', { class: 'zeile' }, pos > 0 && knopf('Zurück', () => gehe(pos - 1)), !alleFertig || !letzte ? weiter : null),
+    alleFertig ? h('div', { class: 'fuss' }, knopf('Training abschließen', () => abschliessen(t, 'abgeschlossen'), 'haupt')) : fertig && weiter && h('div', { class: 'fuss' }, weiter),
+    h('div', { class: 'zeile' }, pos > 0 && knopf('Zurück', () => gehe(pos - 1)), alleFertig || !fertig ? weiter : null),
     h('div', { class: 'zeile' }, bisher.length === 0 && knopf('Übung ersetzen', () => ersetzen(t), 'schlicht'), knopf('Übung hinzufügen', () => uebungWaehlen('Übung hinzufügen', (x2) => fuegeHinzu(t, x2), new Set(t.uebungen.map((y) => y.uebung))), 'schlicht'), !fertig && knopf('Überspringen', async () => { await setzeEintrag(t, { uebersprungen: true }, false); await (letzte ? zeige() : gehe(pos + 1)); }, 'schlicht')));
+}
+// Steht auf dem Speicherknopf, damit nie ungesehene Werte gespeichert werden.
+const werteText = (u) => (entwurf.gewicht == null || entwurf.wdh == null ? 'Werte fehlen noch' : `${L.gewichtText(entwurf, u)} × ${entwurf.wdh}`);
+function zeigeWerte() { const f = $('werte'), t = D.trainings.find((y) => y.id === trainingId); if (f && t) f.textContent = werteText(uebung(t.uebungen[pos].uebung)); }
+const PFEIL = { hoch: '<path d="M12 20V5M5 12l7-7 7 7"/>', runter: '<path d="M12 4v15M5 12l7 7 7-7"/>', halten: '<path d="M5 9h14M5 15h14"/>', ersetzen: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>' };
+function tippKarte(v, e) {
+  const wert = v.gewicht != null, drin = wert && entwurf.gewicht === v.gewicht;
+  return h('div', { class: `tipp ${v.art}` }, svg(`<svg class="symbol" viewBox="0 0 24 24" aria-hidden="true">${PFEIL[v.art]}</svg>`),
+    h('div', {}, h('small', {}, 'Vorschlag'), h('strong', {}, wert ? `${L.kg(v.gewicht)} kg statt ${L.kg(v.basis)} kg` : v.text), v.grund && h('p', { class: 'klein' }, v.grund)),
+    wert && knopf(drin ? 'Übernommen' : 'Übernehmen', async () => { entwurf.gewicht = v.gewicht; entwurf.wdh = e.wdh_von; await zeige(false); }, drin ? '' : 'ton', { disabled: drin }));
+}
+/** Während der Pause: Uhr, Rekord und die eine Frage, von der die nächste Steigerung abhängt. */
+function pausenBlock(t, u, bisher) {
+  const s = bisher[bisher.length - 1], stufen = ['0', '1', '2', '3', '4+']; let rir = s?.rir ?? null;
+  const r = s && A.rekord(s, u, lebt(D.saetze).filter((x) => x.uebung === s.uebung && x.id !== s.id && (x.training !== t.id || x.satz_nr < s.satz_nr) && D.trainings.some((y) => y.id === x.training && !y.geloescht)));
+  return h('div', { class: 'pause' }, P.uhr(h), r && h('div', { class: 'rekord' }, h('strong', {}, 'Neuer Rekord'), h('span', {}, r.text)),
+    s && h('div', { class: 'reserve' }, h('label', {}, `Satz ${s.satz_nr}: Wie viele wären noch gegangen?`), chips(stufen, () => (rir == null ? null : stufen[Math.min(4, rir)]), (w) => { rir = w == null ? null : stufen.indexOf(w); tu(async () => { await db.speichere('saetze', { ...s, rir }); await zeige(); })(); }, 'Reserve')));
 }
 function steller(name, feld, schritt) {
   const id = `f-${feld}`;
-  const ein = h('input', { id, inputmode: feld === 'wdh' ? 'numeric' : 'decimal', autocomplete: 'off', value: entwurf[feld] == null ? '' : L.kg(entwurf[feld]), onfocus: (ev) => ev.target.select(), oninput: (ev) => { entwurf[feld] = L.zahl(ev.target.value); } });
-  const um = (d) => () => { entwurf[feld] = Math.max(0, Math.round(((entwurf[feld] || 0) + d) * 100) / 100); ein.value = L.kg(entwurf[feld]); };
+  const ein = h('input', { id, inputmode: feld === 'wdh' ? 'numeric' : 'decimal', autocomplete: 'off', value: entwurf[feld] == null ? '' : L.kg(entwurf[feld]), onfocus: (ev) => ev.target.select(), oninput: (ev) => { entwurf[feld] = L.zahl(ev.target.value); zeigeWerte(); } });
+  const um = (d) => () => { entwurf[feld] = Math.max(0, Math.round(((entwurf[feld] || 0) + d) * 100) / 100); ein.value = L.kg(entwurf[feld]); zeigeWerte(); };
   return [h('label', { for: id }, name), h('div', { class: 'stell' }, h('button', { type: 'button', 'aria-label': `${name} verringern`, onclick: um(-schritt) }, '−'), ein, h('button', { type: 'button', 'aria-label': `${name} erhöhen`, onclick: um(schritt) }, '+'))];
 }
 async function speichereSatz(t, e, u) {
@@ -185,8 +214,8 @@ async function speichereSatz(t, e, u) {
   if (x.schmerz > 0 && !x.schmerzregion) throw new Error('Wähle noch die Stelle, an der es schmerzt.');
   await db.speichere('saetze', { training: t.id, datum: t.beginn.slice(0, 10), uebung: e.uebung, uebung_name: u.name, satz_nr: x.satz_nr, gewicht: x.gewicht, wdh: x.wdh, rir: x.rir, schmerz: x.schmerz, schmerzregion: x.schmerz > 0 ? x.schmerzregion : '', notiz: x.notiz.trim() });
   if (e.uebersprungen) await setzeEintrag(t, { uebersprungen: false }, false);
-  pauseBis = Date.now() + (e.pause_sek || 90) * 1000; entwurf = null; HINWEIS.replaceChildren();
-  await zeige(); scrollTo(0, 0); uhr();
+  P.starte(e.pause_sek || 90); entwurf = null; HINWEIS.replaceChildren();
+  await zeige(); scrollTo(0, 0);
 }
 async function loescheSatz(t, e, s) {
   await db.speichere('saetze', { ...s, geloescht: true });
@@ -229,17 +258,10 @@ async function abschliessen(t, status) {
   const leer = !lebt(D.saetze).some((s) => s.training === t.id);
   if (leer && status === 'abgeschlossen') throw new Error('Es ist noch kein Satz gespeichert.');
   await db.speichere('trainings', { ...akt, status, ende: new Date().toISOString(), geloescht: leer });
-  trainingId = null; pauseBis = 0; bereich = 'heute'; await zeige(); scrollTo(0, 0);
-  if (status === 'abgeschlossen') melde('Training abgeschlossen und gespeichert.');
+  trainingId = null; P.stopp(); bereich = 'heute'; await zeige(); scrollTo(0, 0);
+  if (status === 'abgeschlossen') rueckblick(D.trainings.find((y) => y.id === t.id));
   await backup.sichere().catch(() => {}); if (!trainingId) await zeige();
 }
-function uhr() {
-  const f = $('uhr'); if (!f) return;
-  const rest = Math.ceil((pauseBis - Date.now()) / 1000);
-  if (!pauseBis || rest < -30) { f.hidden = true; return; }
-  f.hidden = false; f.textContent = rest > 0 ? `Pause ${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, '0')}` : 'Pause vorbei';
-}
-setInterval(uhr, 500);
 
 // ---------- Plan ----------
 function planSeite() {
@@ -255,7 +277,7 @@ function beschwerden() {
   const x = { region: '', staerke: null, art: 'Schmerz', warn: false };
   const aus = h('input', { id: 'ausloeser', placeholder: 'z. B. Padel, langes Sitzen' }), not = h('input', { id: 'bnotiz' });
   const liste = lebt(D.beschwerden).sort((a, b) => b.zeitpunkt.localeCompare(a.zeitpunkt)).slice(0, 30);
-  return [h('h1', {}, 'Beschwerden'), h('p', { class: 'leise' }, 'Die App stellt keine Diagnose. Sie merkt sich, was wann aufgetreten ist.'),
+  return [knopf('Zurück zu Heute', async () => { bereich = 'heute'; await zeige(); scrollTo(0, 0); }, 'schlicht zurueck'), h('h1', {}, 'Beschwerden'), h('p', { class: 'leise' }, 'Die App stellt keine Diagnose. Sie merkt sich, was wann aufgetreten ist.'),
     h('label', {}, 'Art'), chips(['Schmerz', 'Muskelkater'], () => x.art, (w) => { if (w) x.art = w; }, 'Art'),
     h('label', {}, 'Wo?'), regionWahl('', (w) => { x.region = w; }),
     h('label', {}, 'Wie stark? (1 bis 10)'), chips([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], () => x.staerke, (w) => { x.staerke = w; }, 'Stärke'),
@@ -288,9 +310,11 @@ function mehr() {
   return [h('h1', {}, 'Mehr'), h('h2', {}, 'Backup ins Google Sheet'), backupStatus(),
     D.backup ? [h('div', { class: 'zeile' }, knopf('Jetzt sichern', async () => { melde('Sichere …', null, 0); await backup.sichere().finally(() => zeige()); melde('Backup ist aktuell.'); }),
       knopf('Wiederherstellen', () => frage('Aus dem Backup laden?', 'Fehlende und neuere Einträge kommen auf dieses Handy. Neuere Einträge auf dem Handy bleiben erhalten.', 'Laden', async () => { const n = await backup.stelleWiederHer(); await zeige(); melde(n ? `${n} Einträge geladen.` : 'Alles war schon vorhanden.'); }))), h('details', {}, h('summary', {}, 'Verbindung ändern'), formular)] : formular,
+    h('h2', {}, 'Im Training'), [['ton', 'Ton am Ende der Pause'], ['vibration', 'Vibration am Ende der Pause'], ['wach', 'Bildschirm anlassen']].map(([k, n]) => h('label', { class: 'haken' }, h('input', { type: 'checkbox', checked: P.einstellung()[k], onchange: tu(async (ev) => { await db.setzeMeta('geraet', { ...P.einstellung(), [k]: ev.target.checked }); P.einstellen(await db.meta('geraet')); }) }), h('span', {}, n))),
+    h('p', { class: 'leise klein' }, 'Der Ton folgt der Medienlautstärke. Bei ausgeschaltetem Bildschirm kann er ausbleiben.'), knopf('Ton und Vibration ausprobieren', P.probe),
     h('h2', {}, 'Datei'), h('p', { class: 'leise' }, 'Zweites Backup zum Selbstablegen. Die Datei enthält persönliche Daten.'),
     h('div', { class: 'zeile' }, knopf('Exportieren', async () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await db.exportiere())], { type: 'application/json' })), download: `trainingscoach-backup-${new Date().toISOString().slice(0, 10)}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }), dateiKnopf('Datei laden')),
-    h('p', { class: 'leise klein' }, 'Version 1.2.0')];
+    h('p', { class: 'leise klein' }, 'Version 1.3.0')];
 }
 function backupStatus() { return D.backup ? h('p', {}, D.backup_ok ? `Zuletzt gesichert: ${new Date(D.backup_ok).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}. ${D.offen ? `${D.offen} Einträge warten.` : 'Alles gesichert.'}` : 'Noch nicht gesichert.', D.backup_fehler && ` Letzter Fehler: ${D.backup_fehler}`) : h('p', { class: 'leise' }, 'Folge der Anleitung und trage hier Adresse und Schlüssel ein.'); }
 

@@ -1,5 +1,6 @@
 // Coach-Logik: was die KI bekommt und welche ihrer Vorschläge erlaubt sind. Ohne Bildschirm und Speicher, dadurch testbar.
 import { letzteSaetze, tageSeit, kg } from './logik.js';
+import { bremse } from './auswertung.js';
 
 const lebt = (l) => l.filter((x) => !x.geloescht);
 
@@ -10,7 +11,7 @@ Wünscht die Person eine Änderung, liefere sie sofort vollständig in "aenderun
 War eine Übung zu leicht oder zu schwer, zählt das als Änderungswunsch. Nenne dann ein konkretes Gewicht, höchstens 10 Prozent oder zwei kleine Schritte mehr.
 Formuliere Änderungen immer als Vorschlag: „Ich schlage vor, …“. Schreibe nie „Ich habe ersetzt“ oder „Ich füge hinzu“, denn erst die Person übernimmt den Vorschlag in der App.
 Verwende bei "plan", "uebung" und "neue_uebung" ausschließlich die IDs aus DATEN. Fehlt eine Übung, lege sie zuerst mit "anlegen" an und vergib in "uebung" eine kurze eigene ID.
-Gesperrte Übungen nie vorschlagen. Bei Schmerz nie steigern, sondern Alternative, weniger Last oder Pause vorschlagen. "gewicht" nur setzen, wenn es schon Werte zur Übung gibt.
+Gesperrte Übungen nie vorschlagen. Bei Schmerz oder Beschwerden der letzten Tage nie steigern, sondern Alternative, weniger Last oder Pause vorschlagen. "gewicht" nur setzen, wenn es schon Werte zur Übung gibt.
 Du stellst keine Diagnosen und gibst keine medizinische Beratung. Verweise bei starken, zunehmenden oder unklaren Schmerzen an eine Arztpraxis.`;
 
 const text = { type: 'string' }, ganz = { type: 'integer' };
@@ -79,6 +80,7 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
       if (!(a.gewicht >= 0 && a.gewicht <= 500)) nein('Das Gewicht ist nicht plausibel.');
       const schritt = u.schritt || 2.5, gerundet = basis + Math.trunc((a.gewicht - basis) / schritt) * schritt; // auf einstellbare Schritte runden
       if (a.gewicht > basis && l.some((s) => s.schmerz > 0)) nein(`Keine Steigerung bei ${u.name}, beim letzten Mal hattest du Schmerzen.`);
+      if (a.gewicht > basis && bremse(D.beschwerden, new Date(jetzt))) nein(`Keine Steigerung bei ${u.name}, du hast vor Kurzem Beschwerden eingetragen.`);
       if (a.gewicht > Math.max(basis * 1.1, basis + 2 * (u.schritt || 2.5))) nein(`Der Sprung von ${kg(basis)} auf ${kg(a.gewicht)} kg ist zu groß.`);
       const g = gerundet === basis ? a.gewicht : gerundet;
       if (g !== basis || e.vorgabe) t.push(`Gewicht ${kg(basis)} → ${kg(g)} kg`);
