@@ -1,0 +1,294 @@
+// Oberfläche. Regeln stehen in logik.js, Speicherung in db.js, Backup in backup.js.
+import * as db from './db.js';
+import * as L from './logik.js';
+import * as backup from './backup.js';
+
+const $ = (id) => document.getElementById(id);
+const REGIONEN = ['Unterer Rücken', 'Mittlerer Rücken', 'Knie rechts', 'Knie links', 'Schulter', 'Ellenbogen', 'Handgelenk', 'Nacken', 'Hüfte', 'Brust', 'Arme', 'Oberschenkel vorn', 'Beinrückseite', 'Waden', 'Andere Stelle'];
+let bereich = 'heute', trainingId = null, pos = 0, D = {}, entwurf = null, pauseBis = 0;
+
+// ---------- Hilfen ----------
+function h(name, attr = {}, ...kinder) {
+  const e = document.createElement(name);
+  for (const [k, v] of Object.entries(attr)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v; else if (k === 'checked') e.checked = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kinder.flat().filter((x) => x != null && x !== false));
+  return e;
+}
+// Verhindert Doppeltipper und zeigt jeden Fehler an.
+const tu = (f) => async (ev) => {
+  const k = ev?.currentTarget; if (k?.dataset?.aktiv) return; if (k?.dataset) k.dataset.aktiv = '1';
+  try { await f(ev); } catch (e) { console.error(e); melde(e.message || 'Das hat nicht geklappt.', null, 8000); } finally { if (k?.dataset) delete k.dataset.aktiv; }
+};
+const knopf = (text, f, klasse, attr = {}) => h('button', { type: 'button', class: klasse, onclick: tu(f), ...attr }, text);
+let meldeUhr;
+function melde(text, aktion, ms = 4000) {
+  clearTimeout(meldeUhr);
+  $('hinweis').replaceChildren(h('div', {}, h('span', {}, text), aktion));
+  if (ms) meldeUhr = setTimeout(() => $('hinweis').replaceChildren(), ms);
+}
+function dialog(...inhalt) { const d = $('dialog'); d.replaceChildren(...inhalt); if (!d.open) d.showModal(); d.scrollTop = 0; }
+const zu = () => $('dialog').close();
+const frage = (titel, text, ja, f) => dialog(h('h1', {}, titel), h('p', {}, text), h('div', { class: 'zeile' }, knopf('Zurück', zu), knopf(ja, async () => { await f(); zu(); })));
+const datum = (iso) => new Date(iso).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric' });
+const vor = (iso) => { const n = L.tageSeit(iso); return n <= 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
+const uebung = (id) => D.uebungen.find((u) => u.id === id) || { name: 'Unbekannte Übung' };
+const plan = (id) => D.plaene.find((p) => p.id === id);
+const lebt = (l) => l.filter((x) => !x.geloescht);
+const plaeneSortiert = () => lebt(D.plaene).filter((p) => p.aktiv).sort((a, b) => a.position - b.position);
+const eintraege = (planId) => lebt(D.plan_uebungen).filter((e) => e.plan === planId).sort((a, b) => a.reihenfolge - b.reihenfolge);
+const chips = (werte, gewaehlt, f, name) => h('div', { class: 'chips', role: 'group', 'aria-label': name }, werte.map((w) => h('button', { type: 'button', 'aria-pressed': String(w === gewaehlt()), onclick: (e) => {
+  f(w === gewaehlt() ? null : w); [...e.currentTarget.parentNode.children].forEach((b, i) => b.setAttribute('aria-pressed', String(werte[i] === gewaehlt()))); } }, String(w))));
+const regionWahl = (wert, f) => h('select', { 'aria-label': 'Körperregion', onchange: (e) => f(e.target.value) }, h('option', { value: '' }, 'Stelle wählen'), REGIONEN.map((r) => h('option', { value: r, selected: r === wert }, r)));
+const WARNZEICHEN = 'Taubheit im Schritt oder an der Innenseite der Oberschenkel, neue Probleme mit Blase oder Darm, neue Schwäche oder Lähmung im Bein';
+
+// ---------- Ablauf ----------
+async function lade() {
+  for (const t of L.TABELLEN) D[t] = await db.alle(t);
+  for (const k of ['backup', 'backup_ok', 'backup_fehler']) D[k] = await db.meta(k);
+  D.offen = (await db.offene()).length;
+}
+async function zeige(neuLaden = true) {
+  if (neuLaden) await lade();
+  const t = trainingId && D.trainings.find((x) => x.id === trainingId && x.status === 'laeuft');
+  if (!t) trainingId = null;
+  $('inhalt').replaceChildren(...[t ? training(t) : { heute, plan: planSeite, beschwerden, mehr }[bereich]()].flat(9).filter(Boolean));
+  $('leiste').style.display = t ? 'none' : '';
+  $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['beschwerden', 'Beschwerden'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': bereich === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, n)));
+}
+
+// ---------- Heute ----------
+function heute() {
+  const naechster = L.naechsterPlan(D.plaene, D.trainings);
+  if (!naechster) return [h('h1', {}, 'Willkommen'), h('p', {}, 'Lade zuerst deine Startdatei mit dem Trainingsplan. Wenn du schon ein Backup hast, verbinde es unter „Mehr“ und stelle es wieder her.'), dateiKnopf('Startdatei laden', 'haupt')];
+  const laeuft = lebt(D.trainings).find((t) => t.status === 'laeuft');
+  const letztes = L.letztesTraining(D.trainings);
+  const p = laeuft ? plan(laeuft.plan) : naechster;
+  const ruhe = !laeuft && L.ruheHinweis(letztes);
+  const stark = L.aktuelleBeschwerden(D.beschwerden);
+  const fertig = lebt(D.trainings).filter((t) => t.status !== 'laeuft').sort((a, b) => b.beginn.localeCompare(a.beginn)).slice(0, 6);
+  return [
+    h('section', { class: 'start', 'data-pos': p.position },
+      h('div', { class: 'kopf' }, h('div', {}, laeuft ? 'Läuft gerade' : 'Als Nächstes'), h('div', { class: 'buchstabe' }, p.name)),
+      h('div', { class: 'rumpf' },
+        h('p', {}, eintraege(p.id).map((e) => uebung(e.uebung).name).join(', ')),
+        h('p', { class: 'leise klein' }, letztes ? `Letztes Training: ${letztes.plan_name}, ${vor(letztes.beginn)}` : 'Noch kein Training abgeschlossen'),
+        knopf(laeuft ? 'Training fortsetzen' : 'Training starten', () => (laeuft ? oeffne(laeuft) : starte(p)), 'haupt'),
+        !laeuft && knopf('Andere Einheit wählen', () => dialog(h('h1', {}, 'Welche Einheit?'), h('p', { class: 'leise' }, 'Danach geht es von dort aus der Reihe nach weiter.'), h('div', { class: 'wahl' }, plaeneSortiert().map((x) => knopf(x.name, async () => { zu(); await starte(x); }))), h('div', { class: 'zeile' }, knopf('Zurück', zu))), 'schlicht'))),
+    ruhe && h('div', { class: 'meldung' }, h('p', {}, ruhe)),
+    stark.length > 0 && h('div', { class: 'meldung stopp' }, h('p', {}, h('strong', {}, 'Zuletzt stärkere Beschwerden: '), stark.map((b) => `${b.region} ${b.staerke}/10 (${vor(b.zeitpunkt)})`).join(', ')), h('p', {}, 'Trainiere leichter, ersetze betroffene Übungen oder nimm dir noch einen Tag Pause.')),
+    backupZeile(),
+    fertig.length > 0 && [h('h2', {}, 'Letzte Trainings'), fertig.map(verlauf)],
+  ];
+}
+function verlauf(t) {
+  const s = lebt(D.saetze).filter((x) => x.training === t.id);
+  const ids = [...new Set(s.map((x) => x.uebung))];
+  return h('details', {}, h('summary', {}, `${datum(t.beginn)}: ${t.plan_name}, ${s.length} Sätze${t.status === 'abgebrochen' ? ' (abgebrochen)' : ''}`),
+    h('ul', { class: 'liste' }, ids.map((id) => { const u = uebung(id); return h('li', {}, u.name, h('div', { class: 'leise wert' }, satzText(s.filter((x) => x.uebung === id).sort((a, b) => a.satz_nr - b.satz_nr), u))); })));
+}
+function satzText(s, u) {
+  if (new Set(s.map((x) => x.gewicht)).size === 1) return `${L.gewichtText(s[0], u)} × ${s.map((x) => x.wdh).join(' / ')}`;
+  return s.map((x) => `${L.kg(x.gewicht)} × ${x.wdh}`).join(' / ');
+}
+function backupZeile() {
+  if (!D.backup) return h('div', { class: 'meldung' }, h('p', {}, 'Backup ist noch nicht verbunden. Deine Daten liegen nur auf diesem Handy.'), knopf('Backup einrichten', async () => { bereich = 'mehr'; await zeige(); }));
+  const alt = !D.backup_ok || L.tageSeit(D.backup_ok) > 7;
+  const text = D.backup_ok ? `Backup: ${vor(D.backup_ok)}${D.offen ? `, ${D.offen} Einträge warten` : ''}` : 'Backup: noch nie gelaufen';
+  return alt || D.backup_fehler ? h('div', { class: 'meldung' }, h('p', {}, text), D.backup_fehler && h('p', {}, D.backup_fehler)) : h('p', { class: 'leise klein' }, text);
+}
+
+// ---------- Training ----------
+async function starte(p) {
+  if (lebt(D.trainings).some((t) => t.status === 'laeuft')) throw new Error('Es läuft schon ein Training.');
+  navigator.storage?.persist?.();
+  const t = await db.speichere('trainings', { plan: p.id, plan_name: p.name, beginn: new Date().toISOString(), ende: null, status: 'laeuft', notiz: '',
+    uebungen: eintraege(p.id).map((e) => ({ uebung: e.uebung, saetze: e.saetze, wdh_von: e.wdh_von, wdh_bis: e.wdh_bis, pause_sek: e.pause_sek, startgewicht: e.startgewicht ?? null, uebersprungen: false })) });
+  await lade(); await oeffne(t);
+}
+const saetzeVon = (t, e) => lebt(D.saetze).filter((s) => s.training === t.id && s.uebung === e.uebung).sort((a, b) => a.satz_nr - b.satz_nr);
+const istFertig = (t, e) => e.uebersprungen || saetzeVon(t, e).length >= e.saetze;
+async function oeffne(t) {
+  trainingId = t.id; pos = Math.max(0, t.uebungen.findIndex((e) => !istFertig(t, e))); entwurf = null; pauseBis = 0;
+  await zeige(); scrollTo(0, 0);
+}
+async function gehe(i) { pos = i; entwurf = null; await zeige(); scrollTo(0, 0); }
+
+function training(t) {
+  const e = t.uebungen[pos], u = uebung(e.uebung), bisher = saetzeVon(t, e);
+  const alt = L.letzteSaetze(e.uebung, D.trainings, D.saetze, t.id);
+  const schluessel = `${e.uebung}/${bisher.length}`;
+  if (entwurf?.schluessel !== schluessel) entwurf = { schluessel, ...L.vorbelegung(e, u, bisher, alt.saetze), rir: null, schmerz: null, schmerzregion: '', notiz: '' };
+  const x = entwurf, koerper = u.gewichtsart === 'koerpergewicht';
+  const altSchmerz = alt.saetze.filter((s) => s.schmerz > 0).sort((a, b) => b.schmerz - a.schmerz)[0];
+  const jetztSchmerz = L.schmerzHinweis(Math.max(0, ...bisher.map((s) => s.schmerz || 0)));
+  const fertig = istFertig(t, e), alleFertig = t.uebungen.every((y) => istFertig(t, y));
+  const letzte = pos === t.uebungen.length - 1;
+  const weiter = letzte ? null : knopf('Nächste Übung', () => gehe(pos + 1), fertig && 'haupt');
+  const satzForm = h('div', {},
+    h('h2', {}, `Satz ${x.satz_nr}${x.satz_nr <= e.saetze ? ` von ${e.saetze}` : ' (zusätzlich)'}`),
+    steller(koerper ? 'Zusatzgewicht (kg)' : u.gewichtsart === 'je_hantel' ? 'Gewicht je Hantel (kg)' : 'Gewicht (kg)', 'gewicht', u.schritt || 2.5),
+    steller(u.einseitig ? 'Wiederholungen je Seite' : 'Wiederholungen', 'wdh', 1),
+    h('details', { open: x.rir != null || x.schmerz != null || !!x.notiz }, h('summary', {}, 'Schmerz, Reserve oder Notiz'),
+      h('label', {}, 'Schmerz (0 bis 10)'), chips([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], () => x.schmerz, (w) => { x.schmerz = w; }, 'Schmerz'),
+      h('label', {}, 'Wo?'), regionWahl(x.schmerzregion, (w) => { x.schmerzregion = w; }),
+      h('label', {}, 'Wie viele Wiederholungen wären noch gegangen? (RIR)'), chips([0, 1, 2, 3, 4, 5], () => x.rir, (w) => { x.rir = w; }, 'RIR'),
+      h('label', { for: 'notiz' }, 'Notiz'), h('input', { id: 'notiz', value: x.notiz, oninput: (ev) => { x.notiz = ev.target.value; } })),
+    knopf(`Satz ${x.satz_nr} speichern`, () => speichereSatz(t, e, u), fertig ? '' : 'haupt'));
+  return h('div', { 'data-pos': plan(t.plan)?.position || 1 },
+    h('div', { class: 'reihe' }, h('span', { class: 'leise' }, `${t.plan_name}, Übung ${pos + 1} von ${t.uebungen.length}`), knopf('Beenden', () => beenden(t), 'schlicht')),
+    h('div', { class: 'punkte' }, t.uebungen.map((y, i) => h('button', { type: 'button', class: istFertig(t, y) && 'fertig', 'aria-current': i === pos && 'step', 'aria-label': `${i + 1}: ${uebung(y.uebung).name}`, onclick: tu(() => gehe(i)) }, h('span')))),
+    h('h1', {}, u.name),
+    h('p', { class: 'leise' }, `${e.saetze} Sätze mit ${e.wdh_von} bis ${e.wdh_bis} Wiederholungen`),
+    !bisher.length && u.hinweis && h('p', { class: 'klein' }, u.hinweis),
+    h('p', { class: 'zuletzt' }, h('small', {}, alt.datum ? `Zuletzt, ${datum(alt.datum)}` : 'Noch keine Werte in der App'), alt.datum ? satzText(alt.saetze, u) : e.startgewicht != null ? `Start mit ${L.kg(e.startgewicht)} kg` : koerper ? 'Körpergewicht' : 'Leicht beginnen und herantasten'),
+    altSchmerz && h('div', { class: 'meldung' }, h('p', {}, `Letztes Mal Schmerz ${altSchmerz.schmerz}/10${altSchmerz.schmerzregion ? ` (${altSchmerz.schmerzregion})` : ''}. Heute nicht steigern.`)),
+    jetztSchmerz && h('div', { class: `meldung ${jetztSchmerz.stufe}` }, h('p', {}, jetztSchmerz.text)),
+    bisher.length > 0 && h('ul', { class: 'liste' }, bisher.map((s) => h('li', { class: 'reihe' }, h('span', { class: 'wert' }, `Satz ${s.satz_nr}: ${L.gewichtText(s, u)} × ${s.wdh}${s.schmerz ? `, Schmerz ${s.schmerz}` : ''}`), knopf('Löschen', () => frage('Satz löschen?', `Satz ${s.satz_nr} wird entfernt.`, 'Löschen', () => loescheSatz(t, e, s)), 'schlicht')))),
+    h('div', { class: 'uhr', id: 'uhr', hidden: true }),
+    jetztSchmerz?.stufe === 'stopp' && !fertig ? [knopf('Alternative wählen', () => ersetzen(t), 'haupt'), h('details', {}, h('summary', {}, 'Trotzdem einen Satz eintragen'), satzForm)]
+      : e.uebersprungen ? h('div', { class: 'meldung' }, h('p', {}, 'Übersprungen'), knopf('Doch machen', () => setzeEintrag(t, { uebersprungen: false })))
+      : fertig ? h('details', {}, h('summary', {}, 'Weiteren Satz eintragen'), satzForm) : satzForm,
+    alleFertig && knopf('Training abschließen', () => abschliessen(t, 'abgeschlossen'), 'haupt'),
+    h('div', { class: 'zeile' }, pos > 0 && knopf('Zurück', () => gehe(pos - 1)), !alleFertig || !letzte ? weiter : null),
+    h('div', { class: 'zeile' }, bisher.length === 0 && knopf('Übung ersetzen', () => ersetzen(t), 'schlicht'), !fertig && knopf('Überspringen', async () => { await setzeEintrag(t, { uebersprungen: true }, false); await (letzte ? zeige() : gehe(pos + 1)); }, 'schlicht')));
+}
+function steller(name, feld, schritt) {
+  const id = `f-${feld}`;
+  const ein = h('input', { id, inputmode: feld === 'wdh' ? 'numeric' : 'decimal', autocomplete: 'off', value: entwurf[feld] == null ? '' : L.kg(entwurf[feld]), onfocus: (ev) => ev.target.select(), oninput: (ev) => { entwurf[feld] = L.zahl(ev.target.value); } });
+  const um = (d) => () => { entwurf[feld] = Math.max(0, Math.round(((entwurf[feld] || 0) + d) * 100) / 100); ein.value = L.kg(entwurf[feld]); };
+  return [h('label', { for: id }, name), h('div', { class: 'stell' }, h('button', { type: 'button', 'aria-label': `${name} verringern`, onclick: um(-schritt) }, '−'), ein, h('button', { type: 'button', 'aria-label': `${name} erhöhen`, onclick: um(schritt) }, '+'))];
+}
+async function speichereSatz(t, e, u) {
+  const x = entwurf;
+  if (x.gewicht == null || x.gewicht > 500) throw new Error('Trage ein Gewicht zwischen 0 und 500 kg ein.');
+  if (!Number.isInteger(x.wdh) || x.wdh < 1 || x.wdh > 200) throw new Error('Trage ganze Wiederholungen ein, mindestens 1.');
+  if (x.schmerz > 0 && !x.schmerzregion) throw new Error('Wähle noch die Stelle, an der es schmerzt.');
+  await db.speichere('saetze', { training: t.id, datum: t.beginn.slice(0, 10), uebung: e.uebung, uebung_name: u.name, satz_nr: x.satz_nr, gewicht: x.gewicht, wdh: x.wdh, rir: x.rir, schmerz: x.schmerz, schmerzregion: x.schmerz > 0 ? x.schmerzregion : '', notiz: x.notiz.trim() });
+  if (e.uebersprungen) await setzeEintrag(t, { uebersprungen: false }, false);
+  pauseBis = Date.now() + (e.pause_sek || 90) * 1000; entwurf = null; $('hinweis').replaceChildren();
+  await zeige(); scrollTo(0, 0); uhr();
+}
+async function loescheSatz(t, e, s) {
+  await db.speichere('saetze', { ...s, geloescht: true });
+  let n = 1; for (const r of saetzeVon(t, e)) if (r.id !== s.id) { if (r.satz_nr !== n) await db.speichere('saetze', { ...r, satz_nr: n }); n++; }
+  entwurf = null; await zeige();
+}
+async function setzeEintrag(t, neu, malen = true) {
+  const akt = D.trainings.find((y) => y.id === t.id);
+  await db.speichere('trainings', { ...akt, uebungen: akt.uebungen.map((y, i) => (i === pos ? { ...y, ...neu } : y)) });
+  entwurf = null; if (malen) await zeige(); else await lade();
+}
+function ersetzen(t) {
+  const e = t.uebungen[pos], u = uebung(e.uebung), drin = new Set(t.uebungen.map((y) => y.uebung));
+  const frei = lebt(D.uebungen).filter((x) => x.status !== 'gesperrt' && !drin.has(x.id));
+  const nah = frei.filter((x) => (u.alternativen || []).includes(x.id) || x.muskelgruppe === u.muskelgruppe);
+  const rest = frei.filter((x) => !nah.includes(x)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const wahl = (l) => h('div', { class: 'wahl' }, l.map((x) => knopf(x.name, async () => {
+    const neu = { ...e, uebung: x.id, startgewicht: null, uebersprungen: false };
+    if (saetzeVon(t, e).length) { // Schon Sätze gemacht: alte Übung bleibt mit den geschafften Sätzen stehen.
+      const l2 = [...t.uebungen]; l2[pos] = { ...e, saetze: saetzeVon(t, e).length }; l2.splice(pos + 1, 0, neu);
+      await db.speichere('trainings', { ...t, uebungen: l2 }); zu(); await lade(); await gehe(pos + 1);
+    } else { await setzeEintrag(t, neu); zu(); }
+  })));
+  dialog(h('h1', {}, 'Übung ersetzen'), h('p', { class: 'leise' }, 'Gilt nur für heute. Beginne leicht.'), nah.length > 0 ? h('h2', {}, 'Passende Alternativen') : '', nah.length > 0 ? wahl(nah) : h('p', {}, 'Für diese Übung ist keine direkte Alternative hinterlegt.'),
+    h('details', {}, h('summary', {}, 'Alle anderen Übungen'), wahl(rest)), h('div', { class: 'zeile' }, knopf('Zurück', zu)));
+}
+function beenden(t) {
+  const n = lebt(D.saetze).filter((s) => s.training === t.id).length;
+  dialog(h('h1', {}, 'Training beenden'), h('p', {}, `${n} Sätze sind gespeichert.`), h('div', { class: 'wahl' },
+    knopf('Später fortsetzen', async () => { zu(); trainingId = null; bereich = 'heute'; await zeige(); }),
+    n > 0 && knopf('Als erledigt abschließen, weiter mit der nächsten Einheit', async () => { zu(); await abschliessen(t, 'abgeschlossen'); }),
+    knopf(n > 0 ? 'Abbrechen, diese Einheit kommt noch einmal' : 'Verwerfen', async () => { zu(); await abschliessen(t, 'abgebrochen'); }),
+    knopf('Zurück zum Training', zu)));
+}
+async function abschliessen(t, status) {
+  const akt = D.trainings.find((y) => y.id === t.id);
+  const leer = !lebt(D.saetze).some((s) => s.training === t.id);
+  if (leer && status === 'abgeschlossen') throw new Error('Es ist noch kein Satz gespeichert.');
+  await db.speichere('trainings', { ...akt, status, ende: new Date().toISOString(), geloescht: leer });
+  trainingId = null; pauseBis = 0; bereich = 'heute'; await zeige(); scrollTo(0, 0);
+  if (status === 'abgeschlossen') melde('Training abgeschlossen und gespeichert.');
+  await backup.sichere().catch(() => {}); if (!trainingId) await zeige();
+}
+function uhr() {
+  const f = $('uhr'); if (!f) return;
+  const rest = Math.ceil((pauseBis - Date.now()) / 1000);
+  if (!pauseBis || rest < -30) { f.hidden = true; return; }
+  f.hidden = false; f.textContent = rest > 0 ? `Pause ${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, '0')}` : 'Pause vorbei';
+}
+setInterval(uhr, 500);
+
+// ---------- Plan ----------
+function planSeite() {
+  const pl = plaeneSortiert(); if (!pl.length) return heute();
+  const gesperrt = lebt(D.uebungen).filter((u) => u.status === 'gesperrt');
+  return [h('h1', {}, 'Trainingsplan'), pl.map((p) => h('section', { 'data-pos': p.position }, h('h2', {}, p.name), h('ul', { class: 'liste' }, eintraege(p.id).map((e) => { const u = uebung(e.uebung);
+    return h('li', {}, h('div', { class: 'reihe' }, h('span', {}, u.name), h('span', { class: 'wert' }, `${e.saetze} × ${e.wdh_von}–${e.wdh_bis}`)), u.hinweis && h('div', { class: 'leise klein' }, u.hinweis)); })))),
+    gesperrt.length > 0 && [h('h2', {}, 'Gesperrte Übungen'), h('p', { class: 'leise' }, 'Werden nie als Alternative vorgeschlagen: ', gesperrt.map((u) => u.name).join(', '))]];
+}
+
+// ---------- Beschwerden ----------
+function beschwerden() {
+  const x = { region: '', staerke: null, art: 'Schmerz', warn: false };
+  const aus = h('input', { id: 'ausloeser', placeholder: 'z. B. Padel, langes Sitzen' }), not = h('input', { id: 'bnotiz' });
+  const liste = lebt(D.beschwerden).sort((a, b) => b.zeitpunkt.localeCompare(a.zeitpunkt)).slice(0, 30);
+  return [h('h1', {}, 'Beschwerden'), h('p', { class: 'leise' }, 'Die App stellt keine Diagnose. Sie merkt sich, was wann aufgetreten ist.'),
+    h('label', {}, 'Art'), chips(['Schmerz', 'Muskelkater'], () => x.art, (w) => { if (w) x.art = w; }, 'Art'),
+    h('label', {}, 'Wo?'), regionWahl('', (w) => { x.region = w; }),
+    h('label', {}, 'Wie stark? (1 bis 10)'), chips([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], () => x.staerke, (w) => { x.staerke = w; }, 'Stärke'),
+    h('label', { for: 'ausloeser' }, 'Möglicher Auslöser (freiwillig)'), aus, h('label', { for: 'bnotiz' }, 'Notiz (freiwillig)'), not,
+    h('label', { class: 'haken' }, h('input', { type: 'checkbox', onchange: (ev) => { x.warn = ev.target.checked; if (x.warn) notfall(); } }), h('span', {}, `Ich habe eines dieser Warnzeichen: ${WARNZEICHEN}.`)),
+    h('p', {}),
+    knopf('Eintragen', async () => {
+      if (!x.region) throw new Error('Wähle eine Körperregion.'); if (!x.staerke) throw new Error('Wähle die Stärke.');
+      await db.speichere('beschwerden', { zeitpunkt: new Date().toISOString(), region: x.region, staerke: x.staerke, art: x.art, ausloeser: aus.value.trim(), notiz: not.value.trim(), warnzeichen: x.warn });
+      await zeige(); scrollTo(0, 0); melde('Eingetragen.');
+    }, 'haupt'),
+    liste.length > 0 && [h('h2', {}, 'Bisher'), h('ul', { class: 'liste' }, liste.map((b) => h('li', {}, h('div', { class: 'reihe' }, h('span', {}, `${b.region}, ${b.art}`), h('strong', { class: 'wert' }, `${b.staerke}/10`)), h('div', { class: 'reihe leise klein' }, h('span', {}, [datum(b.zeitpunkt), b.ausloeser, b.notiz].filter(Boolean).join(', ')), knopf('Löschen', () => frage('Eintrag löschen?', `${b.region}, ${datum(b.zeitpunkt)}`, 'Löschen', async () => { await db.speichere('beschwerden', { ...b, geloescht: true }); await zeige(); }), 'schlicht')))))]];
+}
+function notfall() { dialog(h('h1', {}, 'Lass das sofort ärztlich abklären'), h('p', {}, 'Trainiere heute nicht. Diese Zeichen können ein Notfall sein. Geh jetzt in eine Notaufnahme oder ruf die 112 an.'), h('div', { class: 'zeile' }, knopf('Verstanden', zu))); }
+
+// ---------- Mehr ----------
+function dateiKnopf(text, klasse) {
+  const ein = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: tu(async () => {
+    const f = ein.files[0]; if (!f) return; let d;
+    try { d = JSON.parse(await f.text()); } catch { throw new Error('Die Datei ist nicht lesbar.'); }
+    navigator.storage?.persist?.();
+    const n = await db.uebernehme(d, true); await zeige(); melde(n ? `${n} Einträge übernommen.` : 'Alles war schon vorhanden.'); }) });
+  return h('div', {}, ein, knopf(text, () => ein.click(), klasse));
+}
+function mehr() {
+  const url = h('input', { id: 'burl', type: 'url', autocomplete: 'off', placeholder: 'https://script.google.com/…/exec', value: D.backup?.url || '' });
+  const key = h('input', { id: 'bkey', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', value: '' , placeholder: D.backup ? 'Gespeichert' : '' });
+  const formular = [h('label', { for: 'burl' }, 'Adresse der Web-App'), url, h('label', { for: 'bkey' }, 'Schlüssel'), key, h('p', {}), knopf(D.backup ? 'Neu verbinden' : 'Verbinden und sichern', async () => {
+    melde('Verbinde …', null, 0); await backup.verbinde(url.value, key.value || D.backup?.schluessel || ''); await backup.sichere(); await zeige(); melde('Backup verbunden.'); }, D.backup ? '' : 'haupt')];
+  return [h('h1', {}, 'Mehr'), h('h2', {}, 'Backup ins Google Sheet'), backupStatus(),
+    D.backup ? [h('div', { class: 'zeile' }, knopf('Jetzt sichern', async () => { melde('Sichere …', null, 0); await backup.sichere().finally(() => zeige()); melde('Backup ist aktuell.'); }),
+      knopf('Wiederherstellen', () => frage('Aus dem Backup laden?', 'Fehlende und neuere Einträge kommen auf dieses Handy. Neuere Einträge auf dem Handy bleiben erhalten.', 'Laden', async () => { const n = await backup.stelleWiederHer(); await zeige(); melde(n ? `${n} Einträge geladen.` : 'Alles war schon vorhanden.'); }))), h('details', {}, h('summary', {}, 'Verbindung ändern'), formular)] : formular,
+    h('h2', {}, 'Datei'), h('p', { class: 'leise' }, 'Zweites Backup zum Selbstablegen. Die Datei enthält persönliche Daten.'),
+    h('div', { class: 'zeile' }, knopf('Exportieren', async () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await db.exportiere())], { type: 'application/json' })), download: `trainingscoach-backup-${new Date().toISOString().slice(0, 10)}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }), dateiKnopf('Datei laden')),
+    h('p', { class: 'leise klein' }, 'Version 1.0.0')];
+}
+function backupStatus() { return D.backup ? h('p', {}, D.backup_ok ? `Zuletzt gesichert: ${new Date(D.backup_ok).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}. ${D.offen ? `${D.offen} Einträge warten.` : 'Alles gesichert.'}` : 'Noch nicht gesichert.', D.backup_fehler && ` Letzter Fehler: ${D.backup_fehler}`) : h('p', { class: 'leise' }, 'Folge der Anleitung und trage hier Adresse und Schlüssel ein.'); }
+
+// ---------- Start ----------
+let sicherUhr;
+const baldSichern = (ms = 5000) => { clearTimeout(sicherUhr); sicherUhr = setTimeout(() => { if (navigator.onLine) backup.sichere().catch(() => {}); }, ms); };
+db.onAenderung(() => baldSichern());
+addEventListener('online', () => baldSichern(1000));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) baldSichern(1000); });
+
+if ('serviceWorker' in navigator) {
+  const hatte = !!navigator.serviceWorker.controller; let neu = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hatte && !neu) { neu = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then((r) => {
+    const biete = () => r.waiting && navigator.serviceWorker.controller && melde('Neue Version verfügbar.', knopf('Laden', () => r.waiting.postMessage('aktualisieren')), 0);
+    biete(); r.addEventListener('updatefound', () => r.installing?.addEventListener('statechange', biete));
+  }).catch((e) => console.error(e));
+}
+zeige().then(() => baldSichern(1500)).catch((e) => { console.error(e); $('inhalt').textContent = 'Der Speicher konnte nicht geöffnet werden. Nutze die App nicht im Inkognito-Modus. ' + e.message; });

@@ -1,0 +1,98 @@
+// Reine Rechen- und Regellogik. Kein Zugriff auf Bildschirm oder Speicher, dadurch einzeln testbar.
+
+export const TABELLEN = ['uebungen', 'plaene', 'plan_uebungen', 'trainings', 'saetze', 'beschwerden', 'einstellungen'];
+export const FORMAT = 'trainingscoach';
+export const DATENVERSION = 1;
+
+const lebt = (x) => x && !x.geloescht;
+
+/** Nächste Einheit: folgt auf das zuletzt ABGESCHLOSSENE Training. Pausen und Abbrüche ändern nichts. */
+export function naechsterPlan(plaene, trainings) {
+  const aktiv = plaene.filter((p) => lebt(p) && p.aktiv).sort((a, b) => a.position - b.position);
+  if (!aktiv.length) return null;
+  const letztes = letztesTraining(trainings);
+  if (!letztes) return aktiv[0];
+  const i = aktiv.findIndex((p) => p.id === letztes.plan);
+  return aktiv[(i + 1) % aktiv.length];
+}
+
+export function letztesTraining(trainings) {
+  return trainings.filter((t) => lebt(t) && t.status === 'abgeschlossen')
+    .sort((a, b) => b.beginn.localeCompare(a.beginn))[0] || null;
+}
+
+/** Sätze der Übung aus der jüngsten früheren Einheit, sortiert nach Satznummer. */
+export function letzteSaetze(uebungId, trainings, saetze, ohneTraining) {
+  const zeit = new Map(trainings.filter((t) => lebt(t) && t.id !== ohneTraining).map((t) => [t.id, t.beginn]));
+  const passend = saetze.filter((s) => lebt(s) && s.uebung === uebungId && zeit.has(s.training));
+  if (!passend.length) return { datum: null, saetze: [] };
+  const neu = passend.reduce((a, b) => (zeit.get(b.training) > zeit.get(a.training) ? b : a)).training;
+  return { datum: zeit.get(neu), saetze: passend.filter((s) => s.training === neu).sort((a, b) => a.satz_nr - b.satz_nr) };
+}
+
+/** Vorausgefüllte Werte für den nächsten Satz. Nie eine automatische Steigerung. */
+export function vorbelegung(eintrag, uebung, bisher, letzte) {
+  const nr = bisher.length + 1;
+  const vorher = bisher[bisher.length - 1];
+  const damals = letzte[nr - 1] || letzte[letzte.length - 1];
+  const koerper = uebung.gewichtsart === 'koerpergewicht';
+  const gewicht = vorher ? vorher.gewicht : damals ? damals.gewicht : eintrag.startgewicht ?? (koerper ? 0 : null);
+  const wdh = damals && damals.gewicht === gewicht ? damals.wdh : vorher?.wdh ?? eintrag.wdh_von;
+  return { satz_nr: nr, gewicht, wdh };
+}
+
+export function schmerzHinweis(staerke) {
+  if (!staerke) return null;
+  if (staerke >= 4) return { stufe: 'stopp', text: 'Beende diese Übung für heute. Wähle eine Alternative oder überspringe sie.' };
+  return { stufe: 'achtung', text: 'Heute nicht steigern. Wird es stärker, beende die Übung.' };
+}
+
+const tag = (iso) => { const d = new Date(iso); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
+export const tageSeit = (iso, jetzt = new Date()) => tag(jetzt) - tag(iso);
+
+export function ruheHinweis(letztes, jetzt = new Date()) {
+  if (!letztes) return null;
+  return tageSeit(letztes.beginn, jetzt) < 2
+    ? 'Dein letztes Training ist weniger als zwei Tage her. Jede Einheit trainiert den ganzen Körper, ein freier Tag dazwischen hilft.' : null;
+}
+
+/** Starke Beschwerden der letzten drei Tage. */
+export function aktuelleBeschwerden(liste, jetzt = new Date()) {
+  return liste.filter((b) => lebt(b) && b.staerke >= 4 && tageSeit(b.zeitpunkt, jetzt) <= 3)
+    .sort((a, b) => b.zeitpunkt.localeCompare(a.zeitpunkt));
+}
+
+/** Deutsche Zahleneingabe. Liefert null bei ungültigem Text. */
+export function zahl(text) {
+  const t = String(text).trim().replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  return Number(t);
+}
+export const kg = (n) => (n == null ? '–' : String(Math.round(n * 100) / 100).replace('.', ','));
+
+export function gewichtText(satz, uebung) {
+  if (uebung.gewichtsart === 'koerpergewicht') return satz.gewicht ? `Körpergewicht + ${kg(satz.gewicht)} kg` : 'Körpergewicht';
+  return `${kg(satz.gewicht)} kg${uebung.gewichtsart === 'je_hantel' ? ' je Hantel' : ''}`;
+}
+
+/** Neuerer Stand gewinnt. Rückgabe: nur die Datensätze, die übernommen werden müssen. */
+export function zuUebernehmen(vorhanden, neu) {
+  const alt = new Map(vorhanden.map((x) => [x.id, x]));
+  return neu.filter((n) => !alt.has(n.id) || n.geaendert_am > alt.get(n.id).geaendert_am);
+}
+
+/** Prüft eine Datei, bevor irgendetwas gespeichert wird. */
+export function pruefeDatei(d) {
+  if (!d || d.format !== FORMAT || typeof d.tabellen !== 'object' || !d.tabellen) throw new Error('Das ist keine Trainingscoach-Datei.');
+  if (d.version > DATENVERSION) throw new Error('Die Datei stammt aus einer neueren App-Version. Aktualisiere zuerst die App.');
+  let n = 0;
+  for (const [name, zeilen] of Object.entries(d.tabellen)) {
+    if (!TABELLEN.includes(name)) throw new Error(`Unbekannte Tabelle: ${name}`);
+    if (!Array.isArray(zeilen)) throw new Error(`Tabelle ${name} ist beschädigt.`);
+    for (const z of zeilen) {
+      if (!z || typeof z.id !== 'string' || typeof z.geaendert_am !== 'string') throw new Error(`Beschädigter Eintrag in ${name}.`);
+      n++;
+    }
+  }
+  return n;
+}
