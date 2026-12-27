@@ -14,6 +14,8 @@ const STRICHE = {
   Laufen: '<circle cx="15" cy="4.500" r="2"/><path d="M5 11l4-3 5 2-3 5 4 2v5M11 15l-2 3H5M14 10l2 2h3"/>',
   Padel: '<path d="M14.500 3a6 6 0 0 1 4 10.500c-2 2-4.500 2-6.500 1.500L6 21l-3-3 6-6c-.5-2-.5-4.500 1.500-6.500a6 6 0 0 1 4-2.500z"/><path d="M13 8h.01M16 8h.01M13 11h.01M16 11h.01"/>',
   Andere: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M10 2h4"/>', frei: '<path d="M12 5v14M5 12h14"/>',
+  stift: '<path d="M4 20h4L19 9l-4-4L4 16zM13.500 6.500l4 4"/>', hoch: '<path d="M12 19V5M6 11l6-6 6 6"/>', runter: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  tausch: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>', weg: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/>',
 };
 export const symbol = (n) => svg(`<svg class="symbol" viewBox="0 0 24 24" aria-hidden="true">${STRICHE[n] || STRICHE.Andere}</svg>`);
 export const scheibe = () => svg('<svg class="scheibe" viewBox="0 0 200 200" aria-hidden="true"><circle class="s1" cx="100" cy="100" r="99"/><circle class="s2" cx="100" cy="100" r="86"/><circle class="s3" cx="100" cy="100" r="58"/><circle class="s4" cx="100" cy="100" r="34"/><circle class="s5" cx="100" cy="100" r="13"/></svg>');

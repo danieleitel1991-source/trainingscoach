@@ -55,6 +55,48 @@ export function leseAntwort(roh) {
   return { text: a.antwort.trim(), aenderungen: Array.isArray(a.aenderungen) ? a.aenderungen.slice(0, 20) : [] };
 }
 
+// ---------- Wochen-Feedback ----------
+const WOCHE_REGELN = `${REGELN}
+Jetzt ist das Wochen-Feedback dran. Unter WOCHE stehen die letzten 7 Tage und die 7 Tage davor, schon gezählt. Übernimm diese Zahlen und rechne nicht neu.
+"kurz": ein Satz als Gesamturteil. "gut": was gut lief, mit konkreten Werten aus den Daten. "achten": was auffällt, zum Beispiel ausgelassene Muskelgruppen, Stillstand, Schmerz, zu wenig oder zu viel Erholung. "naechste_woche": konkrete Schritte für die kommenden Trainings.
+Jeder Punkt ist ein einzelner Satz ohne Formatierung, höchstens drei Punkte je Liste. Eine Liste darf leer bleiben. Reichen die Daten für ein Urteil nicht, sag das in "kurz".
+Planänderungen nur in "aenderungen", höchstens drei, und nur wenn die Daten sie klar nahelegen.`;
+const punkte = { type: 'array', items: { type: 'string' } };
+const WOCHE_SCHEMA = { type: 'object', required: ['kurz', 'gut', 'achten', 'naechste_woche', 'aenderungen'], properties: { kurz: text, gut: punkte, achten: punkte, naechste_woche: punkte, aenderungen: SCHEMA.properties.aenderungen } };
+
+/** Zählt die letzten 7 Tage und die 7 Tage davor, damit die KI nicht selbst rechnen muss. */
+export function wochenDaten(D, jetzt = new Date()) {
+  const U = new Map(D.uebungen.map((u) => [u.id, u])), drin = (wann, von, bis) => { const n = tageSeit(wann, jetzt); return n >= von && n <= bis; };
+  const fenster = (von, bis) => {
+    const tr = lebt(D.trainings).filter((t) => t.status === 'abgeschlossen' && drin(t.beginn, von, bis)).sort((a, b) => a.beginn.localeCompare(b.beginn));
+    const ids = new Set(tr.map((t) => t.id)), s = lebt(D.saetze).filter((x) => ids.has(x.training)), saetze_je_muskel = {};
+    for (const x of s) { const m = U.get(x.uebung)?.muskelgruppe || 'Andere'; saetze_je_muskel[m] = (saetze_je_muskel[m] || 0) + 1; }
+    return { trainings: tr.length, einheiten: tr.map((t) => t.plan_name), saetze: s.length, saetze_je_muskel, saetze_mit_schmerz: s.filter((x) => x.schmerz > 0).length,
+      aktivitaeten: lebt(D.aktivitaeten).filter((a) => drin(a.datum, von, bis)).length, beschwerden: lebt(D.beschwerden).filter((b) => drin(b.zeitpunkt, von, bis)).length };
+  };
+  const tag = (zurueck) => new Date(jetzt.getFullYear(), jetzt.getMonth(), jetzt.getDate() - zurueck).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' });
+  const diese = fenster(0, 6);
+  return { zeitraum: `${tag(6)} bis ${tag(0)}`, trainings: diese.trainings, einheiten_im_plan: lebt(D.plaene).filter((p) => p.aktiv).length, letzte_7_tage: diese, sieben_tage_davor: fenster(7, 13) };
+}
+
+/** Fällig, wenn es in den letzten 7 Tagen ein Training gab und das letzte Feedback mindestens 7 Tage her ist. */
+export const wocheFaellig = (D, letztes, jetzt = new Date()) => wochenDaten(D, jetzt).trainings > 0 && (!letztes || tageSeit(letztes, jetzt) >= 7);
+
+export function wochenAnfrage(D, jetzt = new Date()) {
+  return { systemInstruction: { parts: [{ text: WOCHE_REGELN }] }, contents: [{ role: 'user', parts: [{ text: `DATEN:\n${JSON.stringify(kontext(D, jetzt))}\n\nWOCHE:\n${JSON.stringify(wochenDaten(D, jetzt))}\n\nNACHRICHT:\nGib mir mein Wochen-Feedback.` }] }],
+    generationConfig: { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: WOCHE_SCHEMA } } } };
+}
+
+export function leseWoche(roh) {
+  let a; try { a = JSON.parse(roh); } catch { throw new Error('Die KI hat unverständlich geantwortet. Versuch es noch einmal.'); }
+  if (typeof a?.kurz !== 'string' || !a.kurz.trim()) throw new Error('Die KI hat unvollständig geantwortet. Versuch es noch einmal.');
+  const liste = (l) => (Array.isArray(l) ? l.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()).slice(0, 3) : []);
+  const p = { gut: liste(a.gut), achten: liste(a.achten), naechste_woche: liste(a.naechste_woche) };
+  // "text" ist die Fassung für den späteren Chatverlauf, angezeigt werden die Punkte.
+  const text = [a.kurz.trim(), ...p.gut.map((x) => `Gut: ${x}`), ...p.achten.map((x) => `Achten: ${x}`), ...p.naechste_woche.map((x) => `Nächste Woche: ${x}`)].join('\n');
+  return { text, kurz: a.kurz.trim(), punkte: p, aenderungen: Array.isArray(a.aenderungen) ? a.aenderungen.slice(0, 3) : [] };
+}
+
 /** Warnzeichen, die nicht in einen Chat gehören. */
 export const istWarnzeichen = (t) => /taubheit|\btaub\b|gelähmt|lähmung|inkontinen|(blase|urin|stuhl|darm).{0,30}(nicht|problem|kontroll|halten|verlier)/i.test(t);
 

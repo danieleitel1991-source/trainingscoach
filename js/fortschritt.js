@@ -71,7 +71,7 @@ function muskeln() {
     h('p', { class: 'summe' }, h('strong', {}, String(summe)), ` von ${geplant} geplanten Sätzen`),
     h('div', { class: 'muskeln' }, l.map((x) => h('div', { class: 'muskel', role: 'img', 'aria-label': `${x.name}: ${x.saetze} Sätze${x.geplant ? ` von ${x.geplant} geplanten` : ''}` }, h('span', {}, x.name), h('span', { class: 'wert' }, x.geplant ? `${x.saetze} von ${x.geplant}` : `${x.saetze}`),
       h('div', { class: 'spur' }, x.geplant > 0 && h('i', { class: 'soll', style: `width:${(x.geplant / max) * 100}%` }), x.saetze > 0 && h('i', { class: 'ist', style: `width:${(x.saetze / max) * 100}%` }))))),
-    h('p', { class: 'leise klein' }, 'Der helle Balken zeigt, was zusammenkommt, wenn du A, B und C je einmal machst. Gezählt wird nur der Hauptmuskel: Beim Bankdrücken arbeitet der Trizeps mit, zählt hier aber nicht.')];
+    h('p', { class: 'leise klein' }, 'Der helle Balken zeigt, was zusammenkommt, wenn du jede Einheit deines Plans einmal machst. Gezählt wird nur der Hauptmuskel: Beim Bankdrücken arbeitet der Trizeps mit, zählt hier aber nicht.')];
 }
 
 // ---------- Körpergewicht ----------

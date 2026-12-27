@@ -116,3 +116,34 @@ export function pruefeDatei(d) {
   }
   return n;
 }
+
+// ---------- Plan bearbeiten ----------
+const ganz = (n, von, bis) => Number.isInteger(n) && n >= von && n <= bis;
+
+/** Prüft die Werte eines Plan-Eintrags. Wirft mit einem Satz, der sagt, was zu ändern ist. */
+export function pruefeEintrag(e) {
+  if (!ganz(e.saetze, 1, 10)) throw new Error('Trage 1 bis 10 Sätze ein.');
+  if (!ganz(e.wdh_von, 1, 100) || !ganz(e.wdh_bis, 1, 100)) throw new Error('Trage ganze Wiederholungen zwischen 1 und 100 ein.');
+  if (e.wdh_bis < e.wdh_von) throw new Error('„Bis“ darf nicht kleiner sein als „von“.');
+  if (!ganz(e.pause_sek, 0, 600)) throw new Error('Trage eine Pause zwischen 0 und 600 Sekunden ein.');
+  if (e.startgewicht != null && !(e.startgewicht >= 0 && e.startgewicht <= 500)) throw new Error('Trage ein Startgewicht zwischen 0 und 500 kg ein oder lass das Feld leer.');
+  return e;
+}
+
+/** Nummeriert lückenlos ab 1. Rückgabe: nur die Einträge, deren Platz sich ändert. */
+export function ordne(liste) {
+  return [...liste].sort((a, b) => a.reihenfolge - b.reihenfolge).map((e, i) => (e.reihenfolge === i + 1 ? null : { ...e, reihenfolge: i + 1 })).filter(Boolean);
+}
+
+/** Schiebt einen Eintrag um einen Platz (richtung -1 nach oben, 1 nach unten). Rückgabe: nur die geänderten Einträge. */
+export function verschiebe(liste, id, richtung) {
+  const l = [...liste].sort((a, b) => a.reihenfolge - b.reihenfolge), i = l.findIndex((e) => e.id === id), j = i + richtung;
+  if (i < 0 || j < 0 || j >= l.length) return [];
+  [l[i], l[j]] = [l[j], l[i]];
+  return l.map((e, n) => (e.reihenfolge === n + 1 ? null : { ...e, reihenfolge: n + 1 })).filter(Boolean);
+}
+
+/** Satzzahl im laufenden Training: mindestens 1, nie weniger als schon gespeichert, höchstens 10. */
+export const satzzahl = (wunsch, erledigt) => Math.min(10, Math.max(1, erledigt, wunsch));
+
+export const pauseText = (sek) => `${Math.floor(sek / 60)}:${String(sek % 60).padStart(2, '0')}`;

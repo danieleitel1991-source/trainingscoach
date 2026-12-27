@@ -3,12 +3,14 @@ import * as db from './db.js';
 import * as L from './logik.js';
 import * as backup from './backup.js';
 import { svg, symbol, scheibe, wochenBlock, aktivReihe, aktivText, neuerEintrag, uebungWaehlen } from './aktiv.js';
-import { coach } from './coach.js';
+import { coach, wochenFeedback } from './coach.js';
+import { wocheFaellig, wochenDaten } from './ki.js';
 import * as A from './auswertung.js';
 import * as P from './pause.js';
 import { fortschritt, gewichtEintragen, rueckblick } from './fortschritt.js';
+import { planSeite } from './plan.js';
 
-export { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne, notfall, datum, satzText };
+export { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne, notfall, datum, satzText, frage, steller, heute };
 
 const $ = (id) => document.getElementById(id);
 const HINWEIS = $('hinweis');
@@ -25,7 +27,7 @@ function h(name, attr = {}, ...kinder) {
     else if (k === 'value') e.value = v; else if (k === 'checked') e.checked = v;
     else e.setAttribute(k, v === true ? '' : v);
   }
-  e.append(...kinder.flat().filter((x) => x != null && x !== false));
+  e.append(...kinder.flat(9).filter((x) => x != null && x !== false));
   return e;
 }
 // Verhindert Doppeltipper und zeigt jeden Fehler an.
@@ -59,7 +61,7 @@ const WARNZEICHEN = 'Taubheit im Schritt oder an der Innenseite der Oberschenkel
 // ---------- Ablauf ----------
 async function lade() {
   for (const t of L.TABELLEN) D[t] = await db.alle(t);
-  for (const k of ['backup', 'backup_ok', 'backup_fehler', 'coach', 'geraet']) D[k] = await db.meta(k);
+  for (const k of ['backup', 'backup_ok', 'backup_fehler', 'coach', 'geraet', 'wochenfeedback']) D[k] = await db.meta(k);
   D.offen = (await db.offene()).length; P.einstellen(D.geraet);
 }
 async function zeige(neuLaden = true) {
@@ -71,7 +73,7 @@ async function zeige(neuLaden = true) {
   $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['fortschritt', 'Fortschritt'], ['coach', 'Coach'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': (bereich === 'beschwerden' ? 'heute' : bereich) === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, symbol(k), n)));
   P.wach(!!t); P.male();
   const held = document.querySelector('.held');
-  document.querySelector('meta[name=theme-color]').content = held ? getComputedStyle(held).backgroundColor : '#e6eaee';
+  document.querySelector('meta[name=theme-color]').content = held ? getComputedStyle(held).backgroundColor : '#14161a';
 }
 
 // ---------- Heute ----------
@@ -87,19 +89,23 @@ function heute() {
   const zuletzt = [...lebt(D.trainings).filter((t) => t.status !== 'laeuft').map((t) => [new Date(t.beginn), () => verlauf(t)]), ...lebt(D.aktivitaeten).map((a) => [new Date(a.datum + 'T12:00'), () => aktivZeile(a)])].sort((a, b) => b[0] - a[0]).slice(0, 8);
   return [
     h('section', { class: 'held', 'data-pos': p.position }, scheibe(),
-      h('p', {}, laeuft ? 'Läuft gerade' : 'Als Nächstes'), h('h1', {}, p.name),
-      h('p', {}, `${liste.length} ${liste.length === 1 ? 'Übung' : 'Übungen'}, ${liste.reduce((n, e) => n + e.saetze, 0)} Sätze`),
-      h('p', {}, letztes ? `Zuletzt ${letztes.plan_name}, ${vor(letztes.beginn)}` : 'Dein erstes Training in der App'),
+      h('p', { class: 'ueber' }, laeuft ? 'Läuft gerade' : 'Als Nächstes'), h('h1', {}, p.name),
+      h('div', { class: 'zahlen' }, kennzahl(liste.length, liste.length === 1 ? 'Übung' : 'Übungen'), kennzahl(liste.reduce((n, e) => n + e.saetze, 0), 'Sätze')),
+      h('p', { class: 'klein' }, letztes ? `Zuletzt ${letztes.plan_name}, ${vor(letztes.beginn)}` : 'Dein erstes Training in der App'),
       knopf(laeuft ? 'Training fortsetzen' : 'Training starten', () => (laeuft ? oeffne(laeuft) : starte(p)), 'haupt'),
       !laeuft && knopf('Andere Einheit wählen', () => dialog(h('h1', {}, 'Welche Einheit?'), h('p', { class: 'leise' }, 'Danach geht es von dort aus der Reihe nach weiter.'), h('div', { class: 'wahl' }, plaeneSortiert().map((x) => knopf(x.name, async () => { zu(); await starte(x); }))), h('div', { class: 'zeile' }, knopf('Zurück', zu))), 'schlicht')),
     ruhe && h('div', { class: 'meldung' }, h('p', {}, ruhe)),
     stark.length > 0 && h('div', { class: 'meldung stopp' }, h('p', {}, h('strong', {}, 'Zuletzt stärkere Beschwerden: '), stark.map((b) => `${b.region} ${b.staerke}/10 (${vor(b.zeitpunkt)})`).join(', ')), h('p', {}, 'Trainiere leichter, ersetze betroffene Übungen oder nimm dir noch einen Tag Pause.')),
     h('div', { class: 'zeile schnell' }, h('button', { type: 'button', onclick: tu(async () => { bereich = 'beschwerden'; await zeige(); scrollTo(0, 0); }) }, symbol('beschwerden'), 'Beschwerden'), h('button', { type: 'button', onclick: tu(gewichtEintragen) }, symbol('waage'), 'Körpergewicht')),
+    !laeuft && D.backup && wocheFaellig(D, D.wochenfeedback) && h('section', { class: 'wkarte' }, symbol('coach'),
+      h('div', {}, h('h2', {}, 'Dein Wochen-Feedback ist bereit'), h('p', { class: 'leise klein' }, `Rückblick auf ${wochenDaten(D).zeitraum} mit Vorschlägen für die nächste Woche. Deine Trainingsdaten gehen dafür wie beim Coach an Google Gemini.`)),
+      knopf('Feedback holen', async () => { bereich = 'coach'; await zeige(); scrollTo(0, 0); await wochenFeedback(); }, 'ton')),
     wochenBlock(), aktivReihe(),
     zuletzt.length > 0 && [h('h2', {}, 'Zuletzt'), zuletzt.map((z) => z[1]())],
     backupZeile(),
   ];
 }
+const kennzahl = (wert, name) => h('div', {}, h('strong', {}, String(wert)), h('span', {}, name));
 function aktivZeile(a) {
   return h('details', { 'data-pos': 4, class: 'streifen' }, h('summary', {}, `${datum(a.datum)}: ${a.art}`), h('p', {}, aktivText(a)),
     knopf('Löschen', () => frage('Aktivität löschen?', `${a.art}, ${datum(a.datum)}`, 'Löschen', async () => { await db.speichere('aktivitaeten', { ...a, geloescht: true }); await zeige(); }), 'schlicht'));
@@ -154,10 +160,10 @@ function training(t) {
   const tipp = !bisher.length && !e.uebersprungen && A.vorschlag({ eintrag: e, uebung: u, verlauf: A.historie(e.uebung, D.trainings, D.saetze, t.id), vorgabe, beschwerden: D.beschwerden, schmerzHeute: heutige.some((s) => s.schmerz > 0) });
   const weiter = letzte ? null : knopf('Nächste Übung', () => gehe(pos + 1), fertig && !alleFertig && 'haupt');
   const speichern = knopf(`Satz ${x.satz_nr} speichern`, () => speichereSatz(t, e, u), 'haupt'); speichern.append(h('small', { id: 'werte' }, werteText(u)));
-  const satzForm = h('div', {},
-    h('h2', {}, `Satz ${x.satz_nr}${x.satz_nr <= e.saetze ? ` von ${e.saetze}` : ' (zusätzlich)'}`),
-    steller(koerper ? 'Zusatzgewicht (kg)' : u.gewichtsart === 'je_hantel' ? 'Gewicht je Hantel (kg)' : 'Gewicht (kg)', 'gewicht', u.schritt || 2.5),
-    steller(u.einseitig ? 'Wiederholungen je Seite' : 'Wiederholungen', 'wdh', 1),
+  const satzForm = h('div', { class: 'satzform' },
+    h('h2', {}, `Satz ${x.satz_nr} von ${Math.max(e.saetze, x.satz_nr)}`),
+    steller(gewichtName(u), x, 'gewicht', u.schritt || 2.5, { nach: zeigeWerte }),
+    steller(wdhName(u), x, 'wdh', 1, { ganz: true, nach: zeigeWerte }),
     h('details', { open: x.schmerz != null || !!x.notiz }, h('summary', {}, 'Schmerz oder Notiz'),
       h('label', {}, 'Schmerz (0 bis 10)'), chips([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], () => x.schmerz, (w) => { x.schmerz = w; }, 'Schmerz'),
       h('label', {}, 'Wo?'), regionWahl(x.schmerzregion, (w) => { x.schmerzregion = w; }),
@@ -167,22 +173,61 @@ function training(t) {
     h('header', { class: 'held kurz' }, scheibe(),
       h('div', { class: 'reihe' }, h('span', {}, `${t.plan_name}, Übung ${pos + 1} von ${t.uebungen.length}`), knopf('Beenden', () => beenden(t), 'schlicht')),
       h('div', { class: 'punkte' }, t.uebungen.map((y, i) => h('button', { type: 'button', class: istFertig(t, y) && 'fertig', 'aria-current': i === pos && 'step', 'aria-label': `${i + 1}: ${uebung(y.uebung).name}`, onclick: tu(() => gehe(i)) }, h('span')))),
-      h('h1', {}, u.name), h('p', {}, `${e.saetze} Sätze mit ${e.wdh_von} bis ${e.wdh_bis} Wiederholungen`)),
+      h('h1', {}, u.name), h('p', {}, `Ziel: ${e.wdh_von} bis ${e.wdh_bis} Wiederholungen, ${L.pauseText(e.pause_sek || 90)} Pause`)),
     pausenBlock(t, u, bisher),
+    !e.uebersprungen && satzSpur(t, e, u, bisher),
     !bisher.length && u.hinweis && h('p', { class: 'klein hinweis' }, u.hinweis),
     h('p', { class: 'zuletzt' }, h('small', {}, alt.datum ? `Zuletzt, ${datum(alt.datum)}` : 'Noch keine Werte in der App'), alt.datum ? satzText(alt.saetze, u) : e.startgewicht != null ? `Start mit ${L.kg(e.startgewicht)} kg` : koerper ? 'Körpergewicht' : 'Leicht beginnen und herantasten'),
     vorgabe != null && h('p', {}, h('strong', {}, `Vorgabe für heute: ${L.kg(vorgabe)} kg`)),
     tipp && tippKarte(tipp, e),
     altSchmerz && h('div', { class: 'meldung' }, h('p', {}, `Letztes Mal Schmerz ${altSchmerz.schmerz}/10${altSchmerz.schmerzregion ? ` (${altSchmerz.schmerzregion})` : ''}. Heute nicht steigern.`)),
     jetztSchmerz && h('div', { class: `meldung ${jetztSchmerz.stufe}` }, h('p', {}, jetztSchmerz.text)),
-    bisher.length > 0 && h('ul', { class: 'liste' }, bisher.map((s) => h('li', { class: 'reihe' }, h('span', { class: 'wert' }, `Satz ${s.satz_nr}: ${L.gewichtText(s, u)} × ${s.wdh}${s.rir != null ? `, ${s.rir >= 4 ? '4+' : s.rir} übrig` : ''}${s.schmerz ? `, Schmerz ${s.schmerz}` : ''}`), knopf('Löschen', () => frage('Satz löschen?', `Satz ${s.satz_nr} wird entfernt.`, 'Löschen', () => loescheSatz(t, e, s)), 'schlicht')))),
     jetztSchmerz?.stufe === 'stopp' && !fertig ? [knopf('Alternative wählen', () => ersetzen(t), 'haupt'), h('details', {}, h('summary', {}, 'Trotzdem einen Satz eintragen'), satzForm)]
       : e.uebersprungen ? h('div', { class: 'meldung' }, h('p', {}, 'Übersprungen'), knopf('Doch machen', () => setzeEintrag(t, { uebersprungen: false })))
-      : fertig ? h('details', {}, h('summary', {}, 'Weiteren Satz eintragen'), satzForm) : satzForm,
+      : fertig ? h('p', { class: 'geschafft' }, e.saetze === 1 ? 'Der Satz ist gespeichert.' : `Alle ${e.saetze} Sätze sind gespeichert.`, ' Mit dem Plus oben hängst du noch einen an.') : satzForm,
     alleFertig && t.plan && h('p', { class: 'leise' }, 'Alle geplanten Übungen sind erledigt.'),
     alleFertig ? h('div', { class: 'fuss' }, knopf('Training abschließen', () => abschliessen(t, 'abgeschlossen'), 'haupt')) : fertig && weiter && h('div', { class: 'fuss' }, weiter),
     h('div', { class: 'zeile' }, pos > 0 && knopf('Zurück', () => gehe(pos - 1)), alleFertig || !fertig ? weiter : null),
     h('div', { class: 'zeile' }, bisher.length === 0 && knopf('Übung ersetzen', () => ersetzen(t), 'schlicht'), knopf('Übung hinzufügen', () => uebungWaehlen('Übung hinzufügen', (x2) => fuegeHinzu(t, x2), new Set(t.uebungen.map((y) => y.uebung))), 'schlicht'), !fertig && knopf('Überspringen', async () => { await setzeEintrag(t, { uebersprungen: true }, false); await (letzte ? zeige() : gehe(pos + 1)); }, 'schlicht')));
+}
+const gewichtName = (u) => (u.gewichtsart === 'koerpergewicht' ? 'Zusatzgewicht (kg)' : u.gewichtsart === 'je_hantel' ? 'Gewicht je Hantel (kg)' : 'Gewicht (kg)');
+const wdhName = (u) => (u.einseitig ? 'Wiederholungen je Seite' : 'Wiederholungen');
+
+/** Alle Sätze der Übung auf einen Blick: erledigte antippen zum Ändern, mit Minus und Plus die Zahl für heute anpassen. */
+function satzSpur(t, e, u, bisher) {
+  const offen = Math.max(0, e.saetze - bisher.length), koerper = u.gewichtsart === 'koerpergewicht';
+  const kurz = (s) => `${koerper ? (s.gewicht ? `+${L.kg(s.gewicht)}` : 'Körper') : L.kg(s.gewicht)} × ${s.wdh}`;
+  const dazu = (s) => [s.rir != null && `${s.rir >= 4 ? '4+' : s.rir} übrig`, s.schmerz > 0 && `Schmerz ${s.schmerz}`].filter(Boolean).join(', ');
+  return h('section', { class: 'spur-saetze' },
+    h('div', { class: 'reihe' }, h('h2', {}, `${bisher.length} von ${e.saetze} ${e.saetze === 1 ? 'Satz' : 'Sätzen'}`),
+      h('div', { class: 'satzzahl', role: 'group', 'aria-label': 'Anzahl der Sätze heute' },
+        knopf('−', () => aendereSaetze(t, e, bisher.length, -1), 'rund', { 'aria-label': 'Einen Satz weniger', disabled: e.saetze <= Math.max(1, bisher.length) }),
+        h('span', {}, 'Sätze'),
+        knopf('+', () => aendereSaetze(t, e, bisher.length, 1), 'rund', { 'aria-label': 'Einen Satz mehr', disabled: e.saetze >= 10 }))),
+    h('ol', { class: 'saetze' },
+      bisher.map((s) => h('li', {}, h('button', { type: 'button', class: 'satz fertig', 'aria-label': `Satz ${s.satz_nr}, ${L.gewichtText(s, u)} × ${s.wdh}. Ändern oder löschen`, onclick: () => satzAendern(t, e, u, s) }, h('b', {}, String(s.satz_nr)), h('span', { class: 'wert' }, kurz(s)), dazu(s) && h('small', {}, dazu(s))))),
+      Array.from({ length: offen }, (_, i) => h('li', {}, h('div', { class: `satz ${i ? 'offen' : 'jetzt'}` }, h('b', {}, String(bisher.length + i + 1)), h('span', {}, i ? 'Offen' : 'Jetzt'))))));
+}
+async function aendereSaetze(t, e, erledigt, d) {
+  const n = L.satzzahl(e.saetze + d, erledigt); if (n === e.saetze) return;
+  const akt = D.trainings.find((y) => y.id === t.id);
+  await db.speichere('trainings', { ...akt, uebungen: akt.uebungen.map((y, i) => (i === pos ? { ...y, saetze: n, uebersprungen: false } : y)) });
+  await zeige(); // die schon eingestellten Werte für den nächsten Satz bleiben stehen
+  melde(`Heute ${n} ${n === 1 ? 'Satz' : 'Sätze'}.${t.plan ? ' Dein Plan bleibt, wie er ist.' : ''}`, null, 2500);
+}
+function pruefeSatz(x) {
+  if (x.gewicht == null || x.gewicht > 500) throw new Error('Trage ein Gewicht zwischen 0 und 500 kg ein.');
+  if (!Number.isInteger(x.wdh) || x.wdh < 1 || x.wdh > 200) throw new Error('Trage ganze Wiederholungen ein, mindestens 1.');
+}
+function satzAendern(t, e, u, s) {
+  const x = { gewicht: s.gewicht, wdh: s.wdh };
+  dialog(h('div', { 'data-pos': plan(t.plan)?.position || 4 }, h('p', { class: 'leise klein' }, u.name), h('h1', {}, `Satz ${s.satz_nr} ändern`),
+    steller(gewichtName(u), x, 'gewicht', u.schritt || 2.5, { id: 'b-gewicht' }), steller(wdhName(u), x, 'wdh', 1, { id: 'b-wdh', ganz: true }),
+    knopf('Diesen Satz löschen', () => frage('Satz löschen?', `Satz ${s.satz_nr} wird entfernt.`, 'Löschen', () => loescheSatz(t, e, s)), 'gefahr breit'),
+    h('div', { class: 'zeile unten' }, knopf('Zurück', zu), knopf('Speichern', async () => {
+      pruefeSatz(x); await db.speichere('saetze', { ...s, gewicht: x.gewicht, wdh: x.wdh });
+      zu(); entwurf = null; await zeige();
+    }, 'ton'))));
 }
 // Steht auf dem Speicherknopf, damit nie ungesehene Werte gespeichert werden.
 const werteText = (u) => (entwurf.gewicht == null || entwurf.wdh == null ? 'Werte fehlen noch' : `${L.gewichtText(entwurf, u)} × ${entwurf.wdh}`);
@@ -201,19 +246,18 @@ function pausenBlock(t, u, bisher) {
   return h('div', { class: 'pause' }, P.uhr(h), r && h('div', { class: 'rekord' }, h('strong', {}, 'Neuer Rekord'), h('span', {}, r.text)),
     s && h('div', { class: 'reserve' }, h('label', {}, `Satz ${s.satz_nr}: Wie viele wären noch gegangen?`), chips(stufen, () => (rir == null ? null : stufen[Math.min(4, rir)]), (w) => { rir = w == null ? null : stufen.indexOf(w); tu(async () => { await db.speichere('saetze', { ...s, rir }); await zeige(); })(); }, 'Reserve')));
 }
-function steller(name, feld, schritt) {
-  const id = `f-${feld}`;
-  const ein = h('input', { id, inputmode: feld === 'wdh' ? 'numeric' : 'decimal', autocomplete: 'off', value: entwurf[feld] == null ? '' : L.kg(entwurf[feld]), onfocus: (ev) => ev.target.select(), oninput: (ev) => { entwurf[feld] = L.zahl(ev.target.value); zeigeWerte(); } });
-  const um = (d) => () => { entwurf[feld] = Math.max(0, Math.round(((entwurf[feld] || 0) + d) * 100) / 100); ein.value = L.kg(entwurf[feld]); zeigeWerte(); };
-  return [h('label', { for: id }, name), h('div', { class: 'stell' }, h('button', { type: 'button', 'aria-label': `${name} verringern`, onclick: um(-schritt) }, '−'), ein, h('button', { type: 'button', 'aria-label': `${name} erhöhen`, onclick: um(schritt) }, '+'))];
+/** Plus-Minus-Feld für x[feld]. nach() läuft nach jeder Änderung. */
+function steller(name, x, feld, schritt, { id = `f-${feld}`, ganz = false, min = 0, klein = false, nach = () => {} } = {}) {
+  const ein = h('input', { id, inputmode: ganz ? 'numeric' : 'decimal', autocomplete: 'off', value: x[feld] == null ? '' : L.kg(x[feld]), onfocus: (ev) => ev.target.select(), oninput: (ev) => { x[feld] = L.zahl(ev.target.value); nach(); } });
+  const um = (d) => () => { x[feld] = Math.max(min, Math.round(((x[feld] ?? 0) + d) * 100) / 100); ein.value = L.kg(x[feld]); nach(); };
+  return [h('label', { for: id }, name), h('div', { class: klein ? 'stell klein' : 'stell' }, h('button', { type: 'button', 'aria-label': `${name} verringern`, onclick: um(-schritt) }, '−'), ein, h('button', { type: 'button', 'aria-label': `${name} erhöhen`, onclick: um(schritt) }, '+'))];
 }
 async function speichereSatz(t, e, u) {
   const x = entwurf;
-  if (x.gewicht == null || x.gewicht > 500) throw new Error('Trage ein Gewicht zwischen 0 und 500 kg ein.');
-  if (!Number.isInteger(x.wdh) || x.wdh < 1 || x.wdh > 200) throw new Error('Trage ganze Wiederholungen ein, mindestens 1.');
+  pruefeSatz(x);
   if (x.schmerz > 0 && !x.schmerzregion) throw new Error('Wähle noch die Stelle, an der es schmerzt.');
   await db.speichere('saetze', { training: t.id, datum: t.beginn.slice(0, 10), uebung: e.uebung, uebung_name: u.name, satz_nr: x.satz_nr, gewicht: x.gewicht, wdh: x.wdh, rir: x.rir, schmerz: x.schmerz, schmerzregion: x.schmerz > 0 ? x.schmerzregion : '', notiz: x.notiz.trim() });
-  if (e.uebersprungen) await setzeEintrag(t, { uebersprungen: false }, false);
+  if (e.uebersprungen || x.satz_nr > e.saetze) await setzeEintrag(t, { uebersprungen: false, saetze: Math.max(e.saetze, x.satz_nr) }, false);
   P.starte(e.pause_sek || 90); entwurf = null; HINWEIS.replaceChildren();
   await zeige(); scrollTo(0, 0);
 }
@@ -263,15 +307,6 @@ async function abschliessen(t, status) {
   await backup.sichere().catch(() => {}); if (!trainingId) await zeige();
 }
 
-// ---------- Plan ----------
-function planSeite() {
-  const pl = plaeneSortiert(); if (!pl.length) return heute();
-  const gesperrt = lebt(D.uebungen).filter((u) => u.status === 'gesperrt');
-  return [h('h1', {}, 'Trainingsplan'), pl.map((p) => h('section', { 'data-pos': p.position }, h('h2', {}, p.name), h('ul', { class: 'liste' }, eintraege(p.id).map((e) => { const u = uebung(e.uebung);
-    return h('li', {}, h('div', { class: 'reihe' }, h('span', {}, u.name), h('span', { class: 'wert' }, `${e.saetze} × ${e.wdh_von}–${e.wdh_bis}`)), u.hinweis && h('div', { class: 'leise klein' }, u.hinweis)); })))),
-    gesperrt.length > 0 && [h('h2', {}, 'Gesperrte Übungen'), h('p', { class: 'leise' }, 'Werden nie als Alternative vorgeschlagen: ', gesperrt.map((u) => u.name).join(', '))]];
-}
-
 // ---------- Beschwerden ----------
 function beschwerden() {
   const x = { region: '', staerke: null, art: 'Schmerz', warn: false };
@@ -314,7 +349,7 @@ function mehr() {
     h('p', { class: 'leise klein' }, 'Der Ton folgt der Medienlautstärke. Bei ausgeschaltetem Bildschirm kann er ausbleiben.'), knopf('Ton und Vibration ausprobieren', P.probe),
     h('h2', {}, 'Datei'), h('p', { class: 'leise' }, 'Zweites Backup zum Selbstablegen. Die Datei enthält persönliche Daten.'),
     h('div', { class: 'zeile' }, knopf('Exportieren', async () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await db.exportiere())], { type: 'application/json' })), download: `trainingscoach-backup-${new Date().toISOString().slice(0, 10)}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }), dateiKnopf('Datei laden')),
-    h('p', { class: 'leise klein' }, 'Version 1.3.0')];
+    h('p', { class: 'leise klein' }, 'Version 1.4.0')];
 }
 function backupStatus() { return D.backup ? h('p', {}, D.backup_ok ? `Zuletzt gesichert: ${new Date(D.backup_ok).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}. ${D.offen ? `${D.offen} Einträge warten.` : 'Alles gesichert.'}` : 'Noch nicht gesichert.', D.backup_fehler && ` Letzter Fehler: ${D.backup_fehler}`) : h('p', { class: 'leise' }, 'Folge der Anleitung und trage hier Adresse und Schlüssel ein.'); }
 
