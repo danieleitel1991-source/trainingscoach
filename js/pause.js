@@ -30,8 +30,12 @@ export function stopp() { bis = 0; gemeldet = true; stille(); male(); }
 function schiebe(sek) { const neu = Math.max(Date.now(), bis + sek * 1000); if (neu <= Date.now()) return stopp(); dauer = Math.max(5, dauer + sek); bis = neu; gemeldet = false; planeTon((bis - Date.now()) / 1000); male(); }
 export function probe() { if (!an.ton && !an.vibration) throw new Error('Ton und Vibration sind beide ausgeschaltet.'); planeTon(0); ruettle(); }
 
+const UMFANG = 2 * Math.PI * 52;
 export function uhr(h) {
-  return h('div', { class: 'uhr', id: 'uhr', hidden: true }, h('div', { class: 'steuer' }, h('strong', { role: 'timer', 'aria-label': 'Pause' }), h('button', { type: 'button', onclick: () => schiebe(-15), 'aria-label': 'Pause um 15 Sekunden kürzen' }, '−15 s'), h('button', { type: 'button', onclick: () => schiebe(15), 'aria-label': 'Pause um 15 Sekunden verlängern' }, '+15 s'), h('button', { type: 'button', onclick: stopp, 'aria-label': 'Pause überspringen' }, 'Weiter')), h('div', { class: 'balken' }, h('span')));
+  const kreis = h('div', { class: 'zeitring' }); // innerHTML, weil h() keine SVG-Elemente anlegt
+  kreis.innerHTML = `<svg viewBox="0 0 120 120" aria-hidden="true"><circle class="spur0" cx="60" cy="60" r="52"/><circle class="bogen" cx="60" cy="60" r="52" stroke-dasharray="${UMFANG.toFixed(1)}" transform="rotate(-90 60 60)"/></svg>`;
+  kreis.append(h('strong', { role: 'timer', 'aria-label': 'Pause' }));
+  return h('div', { class: 'uhr', id: 'uhr', hidden: true }, kreis, h('div', { class: 'steuer' }, h('button', { type: 'button', onclick: () => schiebe(-15), 'aria-label': 'Pause um 15 Sekunden kürzen' }, '−15 s'), h('button', { type: 'button', onclick: () => schiebe(15), 'aria-label': 'Pause um 15 Sekunden verlängern' }, '+15 s'), h('button', { type: 'button', class: 'weiter', onclick: stopp, 'aria-label': 'Pause überspringen' }, 'Weiter')));
 }
 export function male() {
   const r = rest();
@@ -39,8 +43,8 @@ export function male() {
   const f = document.getElementById('uhr'); if (!f) return;
   f.hidden = r == null || r < -30; if (f.hidden) return;
   f.classList.toggle('vorbei', r <= 0);
-  f.querySelector('strong').textContent = r > 0 ? `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}` : 'Pause vorbei';
-  f.querySelector('.balken span').style.width = `${Math.max(0, Math.min(100, (r / dauer) * 100))}%`;
+  f.querySelector('strong').textContent = r > 0 ? `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}` : 'Los';
+  f.querySelector('.bogen').setAttribute('stroke-dashoffset', (UMFANG * (1 - Math.max(0, Math.min(1, (bis - Date.now()) / 1000 / dauer)))).toFixed(1));
 }
 setInterval(male, 250);
 

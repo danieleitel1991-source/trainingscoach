@@ -1,4 +1,4 @@
-// Aktivitäten, spontane Übungen, freies Training, Wochenansicht und Zeichnungen.
+// Aktivitäten, spontane Übungen, freies Training und Symbole.
 import * as db from './db.js';
 import * as L from './logik.js';
 import { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne } from './app.js';
@@ -19,21 +19,6 @@ const STRICHE = {
 };
 export const symbol = (n) => svg(`<svg class="symbol" viewBox="0 0 24 24" aria-hidden="true">${STRICHE[n] || STRICHE.Andere}</svg>`);
 export const scheibe = () => svg('<svg class="scheibe" viewBox="0 0 200 200" aria-hidden="true"><circle class="s1" cx="100" cy="100" r="99"/><circle class="s2" cx="100" cy="100" r="86"/><circle class="s3" cx="100" cy="100" r="58"/><circle class="s4" cx="100" cy="100" r="34"/><circle class="s5" cx="100" cy="100" r="13"/></svg>');
-
-// ---------- Woche als beladene Hantel ----------
-export function wochenBlock() {
-  const w = L.woche(D.trainings, D.aktivitaeten);
-  const kraft = w.tage.reduce((n, t) => n + t.kraft.length, 0), aktiv = w.tage.reduce((n, t) => n + t.aktiv.length, 0);
-  const teile = w.tage.map((t, i) => {
-    const alle = [...t.kraft.map((k) => ({ p: D.plaene.find((x) => x.id === k.plan)?.position || 4, b: 13, h: 68 })), ...t.aktiv.map(() => ({ p: 4, b: 9, h: 42 }))].slice(0, 3);
-    let x = 25 + i * 50 - alle.reduce((n, a) => n + a.b + 2, -2) / 2;
-    return alle.map((a) => { const r = `<rect class="p${a.p}" x="${x}" y="${40 - a.h / 2}" width="${a.b}" height="${a.h}" rx="4"/>`; x += a.b + 2; return r; }).join('')
-      + `<text class="${i === w.heute ? 'jetzt' : ''}" x="${25 + i * 50}" y="96" text-anchor="middle">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][i]}</text>`;
-  }).join('');
-  const text = `${kraft} von 3 Krafteinheiten${aktiv ? `, ${aktiv} ${aktiv === 1 ? 'Aktivität' : 'Aktivitäten'}` : ''}`;
-  return h('section', { class: 'woche' }, h('div', { class: 'reihe' }, h('h2', {}, 'Diese Woche'), h('span', { class: 'leise klein' }, text)),
-    svg(`<svg viewBox="0 0 350 100" role="img" aria-label="${text}"><rect class="stange" x="2" y="37" width="346" height="6" rx="3"/>${teile}</svg>`));
-}
 
 // ---------- Aktivitäten ----------
 export const aktivReihe = () => h('section', {}, h('h2', {}, 'Etwas anderes gemacht?'), h('div', { class: 'kacheln' },

@@ -121,3 +121,48 @@ export function achse(min, max) {
   const von = Math.max(0, Math.floor(min / schritt) * schritt), l = []; for (let y = von; y < max + schritt * 0.999; y += schritt) l.push(rund(y));
   return l;
 }
+
+// ---------- Überblick für Startseite und Fortschritt ----------
+const seitMontag = (jetzt) => (jetzt.getDay() + 6) % 7;
+const fertige = (D) => lebt(D.trainings).filter((t) => t.status === 'abgeschlossen');
+/** 0 = diese Woche (Montag bis Sonntag), 1 = letzte Woche und so weiter. */
+export const wocheZurueck = (iso, jetzt = new Date()) => { const d = tageSeit(iso, jetzt), m = seitMontag(jetzt); return d <= m ? 0 : Math.floor((d - m - 1) / 7) + 1; };
+/** Bewegtes Gewicht eines Satzes. Kurzhanteln zählen doppelt, Übungen mit Unterstützung gar nicht. */
+export const volumen = (s, u) => (!u || istUnterstuetzt(u) ? 0 : s.gewicht * s.wdh * (u.gewichtsart === 'je_hantel' ? 2 : 1));
+
+/** Die letzten n Wochen, älteste zuerst: bewegtes Gewicht, Einheiten und Sätze. */
+export function volumenWochen(D, n = 8, jetzt = new Date()) {
+  const U = new Map(D.uebungen.map((u) => [u.id, u])), w = Array.from({ length: n }, (_, i) => ({ zurueck: n - 1 - i, kg: 0, einheiten: 0, saetze: 0 })), wo = new Map();
+  for (const t of fertige(D)) { const z = wocheZurueck(t.beginn, jetzt); if (z < n) { wo.set(t.id, w[n - 1 - z]); w[n - 1 - z].einheiten++; } }
+  for (const s of lebt(D.saetze)) { const x = wo.get(s.training); if (x) { x.kg += volumen(s, U.get(s.uebung)); x.saetze++; } }
+  return w.map((x) => ({ ...x, kg: Math.round(x.kg) }));
+}
+
+/** Zahlen für die Startseite. serie = Wochen in Folge mit Training, die laufende Woche bricht sie erst am Ende. */
+export function ueberblick(D, jetzt = new Date()) {
+  const [davor, diese] = volumenWochen(D, 2, jetzt), je = new Set(fertige(D).map((t) => wocheZurueck(t.beginn, jetzt)));
+  let serie = 0; for (let i = je.has(0) ? 0 : 1; je.has(i); i++) serie++;
+  return { einheiten: diese.einheiten, ziel: Math.min(3, lebt(D.plaene).filter((p) => p.aktiv).length) || 3, saetze: diese.saetze, kg: diese.kg, kgDavor: davor.kg, serie };
+}
+
+/** Sätze je Hauptmuskel in den letzten Tagen, als { Muskel: Sätze }. */
+export function muskelStand(D, tage = 7, jetzt = new Date()) {
+  const muskel = new Map(D.uebungen.map((u) => [u.id, u.muskelgruppe || 'Andere'])), nah = new Set(lebt(D.trainings).filter((t) => t.status !== 'abgebrochen' && tageSeit(t.beginn, jetzt) < tage).map((t) => t.id)), n = {};
+  for (const s of lebt(D.saetze)) if (nah.has(s.training)) { const m = muskel.get(s.uebung) || 'Andere'; n[m] = (n[m] || 0) + 1; }
+  return n;
+}
+
+/** Trainingstage als Wochenspalten (Montag bis Sonntag), älteste Woche zuerst. */
+export function kalender(D, wochen = 12, jetzt = new Date()) {
+  const tage = wochen * 7, ende = 6 - seitMontag(jetzt), feld = Array.from({ length: tage }, (_, i) => ({ zurueck: tage - 1 - i - ende, kraft: 0, aktiv: 0 }));
+  const lege = (wann, art) => { const i = tage - 1 - ende - tageSeit(wann, jetzt); if (i >= 0 && i < tage) feld[i][art]++; };
+  for (const t of fertige(D)) lege(t.beginn, 'kraft');
+  for (const a of lebt(D.aktivitaeten)) lege(a.datum, 'aktiv');
+  return Array.from({ length: wochen }, (_, w) => feld.slice(w * 7, w * 7 + 7));
+}
+
+/** Rekorde der letzten Tage, neueste zuerst. */
+export function rekordeZuletzt(D, tage = 30, jetzt = new Date()) {
+  return fertige(D).filter((t) => tageSeit(t.beginn, jetzt) <= tage).sort((a, b) => b.beginn.localeCompare(a.beginn))
+    .flatMap((t) => rueckblick(t, D).rekorde.map((z) => ({ datum: t.beginn, uebung: z.uebung, text: z.rekord.text })));
+}

@@ -2,7 +2,8 @@
 import * as db from './db.js';
 import * as L from './logik.js';
 import * as backup from './backup.js';
-import { svg, symbol, scheibe, wochenBlock, aktivReihe, aktivText, neuerEintrag, uebungWaehlen } from './aktiv.js';
+import { svg, symbol, scheibe, aktivReihe, aktivText, neuerEintrag, uebungWaehlen } from './aktiv.js';
+import { ring, muskelkarte, konfetti, tonnen } from './grafik.js';
 import { coach, wochenFeedback } from './coach.js';
 import { wocheFaellig, wochenDaten } from './ki.js';
 import * as A from './auswertung.js';
@@ -96,16 +97,33 @@ function heute() {
       !laeuft && knopf('Andere Einheit wählen', () => dialog(h('h1', {}, 'Welche Einheit?'), h('p', { class: 'leise' }, 'Danach geht es von dort aus der Reihe nach weiter.'), h('div', { class: 'wahl' }, plaeneSortiert().map((x) => knopf(x.name, async () => { zu(); await starte(x); }))), h('div', { class: 'zeile' }, knopf('Zurück', zu))), 'schlicht')),
     ruhe && h('div', { class: 'meldung' }, h('p', {}, ruhe)),
     stark.length > 0 && h('div', { class: 'meldung stopp' }, h('p', {}, h('strong', {}, 'Zuletzt stärkere Beschwerden: '), stark.map((b) => `${b.region} ${b.staerke}/10 (${vor(b.zeitpunkt)})`).join(', ')), h('p', {}, 'Trainiere leichter, ersetze betroffene Übungen oder nimm dir noch einen Tag Pause.')),
-    h('div', { class: 'zeile schnell' }, h('button', { type: 'button', onclick: tu(async () => { bereich = 'beschwerden'; await zeige(); scrollTo(0, 0); }) }, symbol('beschwerden'), 'Beschwerden'), h('button', { type: 'button', onclick: tu(gewichtEintragen) }, symbol('waage'), 'Körpergewicht')),
+    wochenKarte(),
     !laeuft && D.backup && wocheFaellig(D, D.wochenfeedback) && h('section', { class: 'wkarte' }, symbol('coach'),
       h('div', {}, h('h2', {}, 'Dein Wochen-Feedback ist bereit'), h('p', { class: 'leise klein' }, `Rückblick auf ${wochenDaten(D).zeitraum} mit Vorschlägen für die nächste Woche. Deine Trainingsdaten gehen dafür wie beim Coach an Google Gemini.`)),
       knopf('Feedback holen', async () => { bereich = 'coach'; await zeige(); scrollTo(0, 0); await wochenFeedback(); }, 'ton')),
-    wochenBlock(), aktivReihe(),
+    muskelKarteHeute(),
+    h('div', { class: 'zeile schnell' }, h('button', { type: 'button', onclick: tu(async () => { bereich = 'beschwerden'; await zeige(); scrollTo(0, 0); }) }, symbol('beschwerden'), 'Beschwerden'), h('button', { type: 'button', onclick: tu(gewichtEintragen) }, symbol('waage'), 'Körpergewicht')),
+    aktivReihe(),
     zuletzt.length > 0 && [h('h2', {}, 'Zuletzt'), zuletzt.map((z) => z[1]())],
     backupZeile(),
   ];
 }
 const kennzahl = (wert, name) => h('div', {}, h('strong', {}, String(wert)), h('span', {}, name));
+function wochenKarte() {
+  const u = A.ueberblick(D), w = L.woche(D.trainings, D.aktivitaeten), wert = (zahl, name, dazu) => h('div', {}, h('strong', {}, zahl), h('span', {}, name), dazu && h('small', {}, dazu));
+  return h('section', { class: 'karte wochenkarte' }, ring(u.einheiten / u.ziel, `${u.einheiten}/${u.ziel}`, u.einheiten === 1 ? 'Einheit' : 'Einheiten'),
+    h('div', { class: 'werte' }, h('h2', {}, 'Diese Woche'), wert(tonnen(u.kg), 'bewegt', u.kgDavor > 0 && `Vorwoche ${tonnen(u.kgDavor)}`), wert(String(u.serie), u.serie === 1 ? 'Woche in Folge' : 'Wochen in Folge')),
+    h('ol', { class: 'tage' }, w.tage.map((t, i) => h('li', { class: [t.kraft.length > 0 && 'kraft', !t.kraft.length && t.aktiv.length > 0 && 'aktiv', i === w.heute && 'heute'].filter(Boolean).join(' ') || null, 'data-pos': t.kraft.length ? plan(t.kraft[0].plan)?.position || 4 : null },
+      h('i'), h('span', {}, ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][i])))));
+}
+function muskelKarteHeute() {
+  const stand = A.muskelStand(D), oben = Object.entries(stand).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const geplant = new Set(lebt(D.plan_uebungen).filter((e) => plan(e.plan)?.aktiv).map((e) => uebung(e.uebung).muskelgruppe).filter(Boolean)), offen = [...geplant].filter((m) => !stand[m]);
+  return h('section', { class: 'karte muskelblock' }, h('h2', {}, 'Deine Muskeln, letzte 7 Tage'),
+    h('div', { class: 'reihe' }, muskelkarte(stand, (m, n) => melde(n ? `${m}: ${n} ${n === 1 ? 'Satz' : 'Sätze'} in den letzten 7 Tagen` : `${m}: in den letzten 7 Tagen noch kein Satz`, null, 2500)),
+      h('div', { class: 'rang' }, oben.length ? h('ul', {}, oben.map(([m, n]) => h('li', {}, h('span', {}, m), h('strong', {}, String(n))))) : h('p', { class: 'leise klein' }, 'Nach deinem nächsten Training leuchten hier die Muskeln auf, die du trainiert hast.'),
+        oben.length > 0 && offen.length > 0 && h('p', { class: 'leise klein' }, `Noch offen: ${offen.slice(0, 4).join(', ')}${offen.length > 4 ? ` und ${offen.length - 4} weitere` : ''}`))));
+}
 function aktivZeile(a) {
   return h('details', { 'data-pos': 4, class: 'streifen' }, h('summary', {}, `${datum(a.datum)}: ${a.art}`), h('p', {}, aktivText(a)),
     knopf('Löschen', () => frage('Aktivität löschen?', `${a.art}, ${datum(a.datum)}`, 'Löschen', async () => { await db.speichere('aktivitaeten', { ...a, geloescht: true }); await zeige(); }), 'schlicht'));
@@ -171,7 +189,7 @@ function training(t) {
     h('div', { class: 'fuss' }, speichern));
   return h('div', { class: 'einheit', 'data-pos': plan(t.plan)?.position || 4 },
     h('header', { class: 'held kurz' }, scheibe(),
-      h('div', { class: 'reihe' }, h('span', {}, `${t.plan_name}, Übung ${pos + 1} von ${t.uebungen.length}`), knopf('Beenden', () => beenden(t), 'schlicht')),
+      h('div', { class: 'reihe' }, h('span', {}, `${t.plan_name}, Übung ${pos + 1} von ${t.uebungen.length}${dauerText(t)}`), knopf('Beenden', () => beenden(t), 'schlicht')),
       h('div', { class: 'punkte' }, t.uebungen.map((y, i) => h('button', { type: 'button', class: istFertig(t, y) && 'fertig', 'aria-current': i === pos && 'step', 'aria-label': `${i + 1}: ${uebung(y.uebung).name}`, onclick: tu(() => gehe(i)) }, h('span')))),
       h('h1', {}, u.name), h('p', {}, `Ziel: ${e.wdh_von} bis ${e.wdh_bis} Wiederholungen, ${L.pauseText(e.pause_sek || 90)} Pause`)),
     pausenBlock(t, u, bisher),
@@ -190,6 +208,7 @@ function training(t) {
     h('div', { class: 'zeile' }, pos > 0 && knopf('Zurück', () => gehe(pos - 1)), alleFertig || !fertig ? weiter : null),
     h('div', { class: 'zeile' }, bisher.length === 0 && knopf('Übung ersetzen', () => ersetzen(t), 'schlicht'), knopf('Übung hinzufügen', () => uebungWaehlen('Übung hinzufügen', (x2) => fuegeHinzu(t, x2), new Set(t.uebungen.map((y) => y.uebung))), 'schlicht'), !fertig && knopf('Überspringen', async () => { await setzeEintrag(t, { uebersprungen: true }, false); await (letzte ? zeige() : gehe(pos + 1)); }, 'schlicht')));
 }
+const dauerText = (t) => { const m = Math.floor((Date.now() - new Date(t.beginn)) / 6e4); return m >= 1 && m < 300 ? `, ${m} min` : ''; };
 const gewichtName = (u) => (u.gewichtsart === 'koerpergewicht' ? 'Zusatzgewicht (kg)' : u.gewichtsart === 'je_hantel' ? 'Gewicht je Hantel (kg)' : 'Gewicht (kg)');
 const wdhName = (u) => (u.einseitig ? 'Wiederholungen je Seite' : 'Wiederholungen');
 
@@ -243,7 +262,7 @@ function tippKarte(v, e) {
 function pausenBlock(t, u, bisher) {
   const s = bisher[bisher.length - 1], stufen = ['0', '1', '2', '3', '4+']; let rir = s?.rir ?? null;
   const r = s && A.rekord(s, u, lebt(D.saetze).filter((x) => x.uebung === s.uebung && x.id !== s.id && (x.training !== t.id || x.satz_nr < s.satz_nr) && D.trainings.some((y) => y.id === x.training && !y.geloescht)));
-  return h('div', { class: 'pause' }, P.uhr(h), r && h('div', { class: 'rekord' }, h('strong', {}, 'Neuer Rekord'), h('span', {}, r.text)),
+  return h('div', { class: 'pause' }, P.uhr(h), r && h('div', { class: 'rekord' }, konfetti(), h('strong', {}, 'Neuer Rekord'), h('span', {}, r.text)),
     s && h('div', { class: 'reserve' }, h('label', {}, `Satz ${s.satz_nr}: Wie viele wären noch gegangen?`), chips(stufen, () => (rir == null ? null : stufen[Math.min(4, rir)]), (w) => { rir = w == null ? null : stufen.indexOf(w); tu(async () => { await db.speichere('saetze', { ...s, rir }); await zeige(); })(); }, 'Reserve')));
 }
 /** Plus-Minus-Feld für x[feld]. nach() läuft nach jeder Änderung. */
@@ -349,7 +368,7 @@ function mehr() {
     h('p', { class: 'leise klein' }, 'Der Ton folgt der Medienlautstärke. Bei ausgeschaltetem Bildschirm kann er ausbleiben.'), knopf('Ton und Vibration ausprobieren', P.probe),
     h('h2', {}, 'Datei'), h('p', { class: 'leise' }, 'Zweites Backup zum Selbstablegen. Die Datei enthält persönliche Daten.'),
     h('div', { class: 'zeile' }, knopf('Exportieren', async () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await db.exportiere())], { type: 'application/json' })), download: `trainingscoach-backup-${new Date().toISOString().slice(0, 10)}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }), dateiKnopf('Datei laden')),
-    h('p', { class: 'leise klein' }, 'Version 1.4.0')];
+    h('p', { class: 'leise klein' }, 'Version 1.5.0')];
 }
 function backupStatus() { return D.backup ? h('p', {}, D.backup_ok ? `Zuletzt gesichert: ${new Date(D.backup_ok).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}. ${D.offen ? `${D.offen} Einträge warten.` : 'Alles gesichert.'}` : 'Noch nicht gesichert.', D.backup_fehler && ` Letzter Fehler: ${D.backup_fehler}`) : h('p', { class: 'leise' }, 'Folge der Anleitung und trage hier Adresse und Schlüssel ein.'); }
 

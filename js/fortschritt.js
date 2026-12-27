@@ -4,14 +4,26 @@ import * as L from './logik.js';
 import * as A from './auswertung.js';
 import { h, D, knopf, melde, dialog, zu, chips, lebt, zeige, satzText, datum } from './app.js';
 import { svg } from './aktiv.js';
+import { muskelkarte, wochenBalken, kalenderBild, tonnen } from './grafik.js';
 
-let teil = 'Übungen', zurueck = 0;
+let teil = 'Überblick', zurueck = 0;
 const kurz = (t) => new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
 const komma = (n, stellen = 1) => n.toLocaleString('de-DE', { minimumFractionDigits: stellen, maximumFractionDigits: stellen });
 
 export function fortschritt() {
-  const wahl = chips(['Übungen', 'Muskeln', 'Gewicht'], () => teil, (w) => { teil = w || teil; zeige(false); }, 'Ansicht'); wahl.classList.add('reiter');
-  return [h('h1', {}, 'Fortschritt'), wahl, { Übungen: uebungen, Muskeln: muskeln, Gewicht: gewicht }[teil]()];
+  const wahl = chips(['Überblick', 'Übungen', 'Muskeln', 'Gewicht'], () => teil, (w) => { teil = w || teil; zeige(false); }, 'Ansicht'); wahl.classList.add('reiter');
+  return [h('h1', {}, 'Fortschritt'), wahl, { Überblick: ueberblick, Übungen: uebungen, Muskeln: muskeln, Gewicht: gewicht }[teil]()];
+}
+
+// ---------- Überblick ----------
+function ueberblick() {
+  const w = A.volumenWochen(D, 8), k = A.kalender(D, 12), tage = k.flat().filter((t) => t.kraft > 0).length, rek = A.rekordeZuletzt(D).slice(0, 6), u = A.ueberblick(D);
+  if (!w.some((x) => x.einheiten) && !tage) return h('p', {}, 'Nach deinem ersten abgeschlossenen Training siehst du hier Kalender, bewegtes Gewicht und Rekorde.');
+  return [h('section', { class: 'karte' }, h('div', { class: 'reihe' }, h('h2', {}, 'Trainingstage'), h('span', { class: 'leise klein' }, `${tage} in 12 Wochen`)), kalenderBild(k, `${tage} Trainingstage in den letzten 12 Wochen`),
+      h('p', { class: 'leise klein legende' }, h('i', { class: 'k1' }), 'Krafttraining', h('i', { class: 'k2' }), 'andere Aktivität', u.serie > 0 && h('strong', {}, `${u.serie} ${u.serie === 1 ? 'Woche' : 'Wochen'} in Folge`))),
+    h('section', { class: 'karte' }, h('div', { class: 'reihe' }, h('h2', {}, 'Bewegtes Gewicht'), h('span', { class: 'leise klein' }, 'je Woche')), h('p', { class: 'summe' }, h('strong', {}, tonnen(w[7].kg)), ' diese Woche'),
+      wochenBalken(w, `Bewegtes Gewicht je Woche, diese Woche ${tonnen(w[7].kg)}`), h('p', { class: 'leise klein' }, 'Gewicht mal Wiederholungen über alle Sätze. Kurzhanteln zählen doppelt, Körpergewicht ohne Zusatz zählt nicht.')),
+    rek.length > 0 && h('section', { class: 'karte' }, h('h2', {}, 'Rekorde der letzten 30 Tage'), h('ul', { class: 'liste' }, rek.map((r) => h('li', { class: 'goldstreifen' }, h('strong', {}, r.uebung.name), h('div', { class: 'wert' }, r.text), h('div', { class: 'leise klein' }, datum(r.datum))))))];
 }
 
 // ---------- Diagramm ----------
@@ -69,6 +81,7 @@ function muskeln() {
   const l = A.muskelWoche(D, zurueck), max = Math.max(1, ...l.map((x) => Math.max(x.saetze, x.geplant))), summe = l.reduce((n, x) => n + x.saetze, 0), geplant = l.reduce((n, x) => n + x.geplant, 0);
   return [chips(['Diese Woche', 'Letzte Woche'], () => (zurueck ? 'Letzte Woche' : 'Diese Woche'), (w) => { if (w) { zurueck = w === 'Letzte Woche' ? 1 : 0; zeige(false); } }, 'Woche'),
     h('p', { class: 'summe' }, h('strong', {}, String(summe)), ` von ${geplant} geplanten Sätzen`),
+    summe > 0 && h('div', { class: 'kartenmitte' }, muskelkarte(Object.fromEntries(l.map((x) => [x.name, x.saetze])), (m, n) => melde(`${m}: ${n} ${n === 1 ? 'Satz' : 'Sätze'}`, null, 2500))),
     h('div', { class: 'muskeln' }, l.map((x) => h('div', { class: 'muskel', role: 'img', 'aria-label': `${x.name}: ${x.saetze} Sätze${x.geplant ? ` von ${x.geplant} geplanten` : ''}` }, h('span', {}, x.name), h('span', { class: 'wert' }, x.geplant ? `${x.saetze} von ${x.geplant}` : `${x.saetze}`),
       h('div', { class: 'spur' }, x.geplant > 0 && h('i', { class: 'soll', style: `width:${(x.geplant / max) * 100}%` }), x.saetze > 0 && h('i', { class: 'ist', style: `width:${(x.saetze / max) * 100}%` }))))),
     h('p', { class: 'leise klein' }, 'Der helle Balken zeigt, was zusammenkommt, wenn du jede Einheit deines Plans einmal machst. Gezählt wird nur der Hauptmuskel: Beim Bankdrücken arbeitet der Trizeps mit, zählt hier aber nicht.')];
