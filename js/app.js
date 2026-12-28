@@ -12,6 +12,7 @@ import { fortschritt, gewichtEintragen, rueckblick } from './fortschritt.js';
 import { planSeite } from './plan.js';
 import * as R from './regeln.js';
 import { vorherKarte, listenSeite, leereListen, checkAm } from './checkliste.js';
+import { kurzKarte, ablaufSeite, laeuftProgramm } from './kurz.js';
 import { nachfrageKarte, spuernaseKarte } from './schmerz.js';
 
 export { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne, notfall, datum, satzText, frage, steller, heute, gehZu, REGIONEN, WARNZEICHEN };
@@ -73,10 +74,10 @@ async function zeige(neuLaden = true) {
   if (neuLaden) await lade();
   const t = trainingId && D.trainings.find((x) => x.id === trainingId && x.status === 'laeuft');
   if (!t) trainingId = null;
-  $('inhalt').replaceChildren(...[t ? training(t) : { heute, plan: planSeite, fortschritt, coach, beschwerden, mehr, liste: listenSeite, verlauf: verlaufSeite }[bereich]()].flat(9).filter(Boolean));
-  $('leiste').style.display = t ? 'none' : '';
+  $('inhalt').replaceChildren(...[t ? training(t) : { heute, plan: planSeite, fortschritt, coach, beschwerden, mehr, liste: listenSeite, verlauf: verlaufSeite, ablauf: ablaufSeite }[bereich]()].flat(9).filter(Boolean));
+  $('leiste').style.display = t || (bereich === 'ablauf' && laeuftProgramm()) ? 'none' : '';
   $('leiste').replaceChildren(...[['heute', 'Heute'], ['plan', 'Plan'], ['fortschritt', 'Fortschritt'], ['coach', 'Coach'], ['mehr', 'Mehr']].map(([k, n]) => h('button', { type: 'button', 'aria-current': (['beschwerden', 'liste', 'verlauf'].includes(bereich) ? 'heute' : bereich) === k && 'page', onclick: tu(async () => { bereich = k; await zeige(); scrollTo(0, 0); }) }, symbol(k), n)));
-  P.wach(!!t); P.male();
+  P.wach(!!t || (bereich === 'ablauf' && laeuftProgramm())); P.male();
   const held = document.querySelector('.held');
   document.querySelector('meta[name=theme-color]').content = held ? getComputedStyle(held).backgroundColor : '#14161a';
 }
@@ -105,6 +106,7 @@ function heute() {
     stark.length > 0 && h('div', { class: 'meldung stopp' }, h('p', {}, h('strong', {}, 'Zuletzt stärkere Beschwerden: '), stark.map((b) => `${b.region} ${b.staerke}/10 (${vor(b.zeitpunkt)})`).join(', ')), h('p', {}, 'Trainiere leichter, ersetze betroffene Übungen oder nimm dir noch einen Tag Pause.')),
     !laeuft && [nachfrageKarte(), vorherKarte(), entlastungsKarte()],
     wochenKarte(),
+    !laeuft && kurzKarte(),
     !laeuft && D.backup && wocheFaellig(D, D.wochenfeedback) && h('section', { class: 'wkarte' }, symbol('coach'),
       h('div', {}, h('h2', {}, 'Dein Wochen-Feedback ist bereit'), h('p', { class: 'leise klein' }, `Rückblick auf ${wochenDaten(D).zeitraum} mit Vorschlägen für die nächste Woche. Deine Trainingsdaten gehen dafür wie beim Coach an Google Gemini.`)),
       knopf('Feedback holen', async () => { bereich = 'coach'; await zeige(); scrollTo(0, 0); await wochenFeedback(); }, 'ton')),
@@ -442,7 +444,7 @@ function mehr() {
     h('p', { class: 'leise klein' }, 'Der Ton folgt der Medienlautstärke. Bei ausgeschaltetem Bildschirm kann er ausbleiben.'), knopf('Ton und Vibration ausprobieren', P.probe),
     h('h2', {}, 'Datei'), h('p', { class: 'leise' }, 'Zweites Backup zum Selbstablegen. Die Datei enthält persönliche Daten.'),
     h('div', { class: 'zeile' }, knopf('Exportieren', async () => { const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(await db.exportiere())], { type: 'application/json' })), download: `trainingscoach-backup-${new Date().toISOString().slice(0, 10)}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }), dateiKnopf('Datei laden')),
-    h('p', { class: 'leise klein' }, 'Version 1.6.0')];
+    h('p', { class: 'leise klein' }, 'Version 1.7.0')];
 }
 function backupStatus() { return D.backup ? h('p', {}, D.backup_ok ? `Zuletzt gesichert: ${new Date(D.backup_ok).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}. ${D.offen ? `${D.offen} Einträge warten.` : 'Alles gesichert.'}` : 'Noch nicht gesichert.', D.backup_fehler && ` Letzter Fehler: ${D.backup_fehler}`) : h('p', { class: 'leise' }, 'Folge der Anleitung und trage hier Adresse und Schlüssel ein.'); }
 

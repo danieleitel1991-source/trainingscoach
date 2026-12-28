@@ -19,13 +19,15 @@ function planeTon(sek) {
     }
   } catch (e) { console.error(e); }
 }
-const ruettle = () => { if (an.vibration) navigator.vibrate?.([220, 120, 220, 120, 500]); };
+export const ruettle = () => { if (an.vibration) navigator.vibrate?.([220, 120, 220, 120, 500]); };
 
 /** ende: Zeitpunkt in Millisekunden. */
 export function starte(sek, ende = Date.now() + sek * 1000) {
   if (ende <= Date.now()) return stopp();
   dauer = sek; bis = ende; gemeldet = false; planeTon((bis - Date.now()) / 1000); male();
 }
+/** Nur der Ton nach sek Sekunden, ohne Pausenuhr. Für Kurzprogramme. */
+export function signal(sek) { bis = 0; gemeldet = true; planeTon(sek); }
 export function stopp() { bis = 0; gemeldet = true; stille(); male(); }
 function schiebe(sek) { const neu = Math.max(Date.now(), bis + sek * 1000); if (neu <= Date.now()) return stopp(); dauer = Math.max(5, dauer + sek); bis = neu; gemeldet = false; planeTon((bis - Date.now()) / 1000); male(); }
 export function probe() { if (!an.ton && !an.vibration) throw new Error('Ton und Vibration sind beide ausgeschaltet.'); planeTon(0); ruettle(); }

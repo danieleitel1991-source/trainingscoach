@@ -7,7 +7,7 @@ import { leereListen } from './checkliste.js';
 export const svg = (code) => { const t = document.createElement('template'); t.innerHTML = code; return t.content.firstElementChild; };
 const STRICHE = {
   liste: '<path d="M10 6h10M10 12h10M10 18h10M3.500 6l1.500 1.500L7.500 5M3.500 12l1.500 1.500 2.500-2.500M3.500 18l1.500 1.500 2.500-2.500"/>', check: '<path d="M20 14A8.500 8.500 0 1 1 10 4a7 7 0 0 0 10 10z"/>', haken: '<circle cx="12" cy="12" r="9"/><path d="M8 12.500l2.700 2.700L16 9.500"/>',
-  lupe: '<circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21"/>', paar: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>', ziel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12h.01"/>',
+  start: '<path d="M7 4.500l12 7.500-12 7.500z"/>', lupe: '<circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21"/>', paar: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>', ziel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12h.01"/>',
   heute: '<path d="M2 12h20M6 6v12M9 8v8M15 8v8M18 6v12"/>', plan: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
   coach: '<path d="M4 5h16v11H11l-5 4v-4H4z"/><path d="M8 9h8M8 12h5"/>',
   fortschritt: '<path d="M4 4v16h16M8 15l4-5 3 3 5-7"/>', waage: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 10a5 5 0 0 1 8 0zM12 10l1.500-2"/>',

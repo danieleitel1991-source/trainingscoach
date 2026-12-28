@@ -1,6 +1,7 @@
 // Coach-Logik: was die KI bekommt und welche ihrer Vorschläge erlaubt sind. Ohne Bildschirm und Speicher, dadurch testbar.
 import { letzteSaetze, tageSeit, kg } from './logik.js';
 import { bremse } from './auswertung.js';
+import { kurzDauer, verteile, pruefeKurz } from './regeln.js';
 
 const lebt = (l) => l.filter((x) => !x.geloescht);
 
@@ -11,6 +12,9 @@ Wünscht die Person eine Änderung, liefere sie sofort vollständig in "aenderun
 War eine Übung zu leicht oder zu schwer, zählt das als Änderungswunsch. Nenne dann ein konkretes Gewicht, höchstens 10 Prozent oder zwei kleine Schritte mehr.
 Formuliere Änderungen immer als Vorschlag: „Ich schlage vor, …“. Schreibe nie „Ich habe ersetzt“ oder „Ich füge hinzu“, denn erst die Person übernimmt den Vorschlag in der App.
 Verwende bei "plan", "uebung" und "neue_uebung" ausschließlich die IDs aus DATEN. Fehlt eine Übung, lege sie zuerst mit "anlegen" an und vergib in "uebung" eine kurze eigene ID.
+Neue Krafteinheit: "einheit_anlegen" mit "name" und einer kurzen eigenen ID in "plan", danach je Übung ein "hinzufuegen" mit dieser ID in "plan". Sie kommt ans Ende der Reihenfolge.
+Dehnen, Mobilität, Yoga oder ein kurzes Training für zuhause ist keine Krafteinheit, sondern ein Kurzprogramm mit Timer: "kurzprogramm_anlegen" mit "name", "minuten" und "schritte". Nenne in "schritte" jede Übung mit kurzem deutschem Hinweis zur Ausführung. "je_seite" ist true, wenn beide Seiten nacheinander dran sind. Übungen dafür nicht mit "anlegen" erstellen. "kurzprogramm_aendern" braucht die ID in "plan" und immer die vollständige neue Liste. Bei Aktionen für Einheiten und Kurzprogramme bleibt "uebung" leer.
+Meide in Kurzprogrammen alles, was den gesperrten Übungen ähnelt oder zuletzt gemeldete Beschwerden reizen könnte.
 Gesperrte Übungen nie vorschlagen. Bei Schmerz oder Beschwerden der letzten Tage nie steigern, sondern Alternative, weniger Last oder Pause vorschlagen. "gewicht" nur setzen, wenn es schon Werte zur Übung gibt.
 Du stellst keine Diagnosen und gibst keine medizinische Beratung. Verweise bei starken, zunehmenden oder unklaren Schmerzen an eine Arztpraxis.`;
 
@@ -18,10 +22,11 @@ const text = { type: 'string' }, ganz = { type: 'integer' };
 const SCHEMA = { type: 'object', required: ['antwort', 'aenderungen'], properties: {
   antwort: { type: 'string', description: 'Antwort an die Person, höchstens etwa 120 Wörter, ohne Formatierung' },
   aenderungen: { type: 'array', items: { type: 'object', required: ['aktion', 'uebung'], properties: {
-    aktion: { type: 'string', enum: ['ersetzen', 'hinzufuegen', 'entfernen', 'anpassen', 'verschieben', 'anlegen'] },
+    aktion: { type: 'string', enum: ['ersetzen', 'hinzufuegen', 'entfernen', 'anpassen', 'verschieben', 'anlegen', 'einheit_anlegen', 'kurzprogramm_anlegen', 'kurzprogramm_aendern'] },
     plan: { type: 'string', description: 'ID des Plans, außer bei anlegen' }, uebung: { type: 'string', description: 'ID der betroffenen Übung' },
     neue_uebung: { type: 'string', description: 'ID der Ersatzübung, nur bei ersetzen' },
     saetze: ganz, wdh_von: ganz, wdh_bis: ganz, pause_sek: ganz, gewicht: { type: 'number' }, position: { type: 'integer', description: 'Platz im Plan ab 1' },
+    minuten: { type: 'integer', description: 'Gesamtdauer, nur bei Kurzprogrammen' }, schritte: { type: 'array', description: 'Nur bei Kurzprogrammen', items: { type: 'object', required: ['name', 'je_seite', 'hinweis'], properties: { name: text, je_seite: { type: 'boolean' }, hinweis: text } } },
     name: text, muskelgruppe: text, gewichtsart: { type: 'string', enum: ['geraet', 'je_hantel', 'gesamt', 'koerpergewicht'] },
   } } } } };
 
@@ -32,6 +37,7 @@ export function kontext(D, jetzt = new Date()) {
   return {
     plaene: lebt(D.plaene).filter((p) => p.aktiv).sort((a, b) => a.position - b.position).map((p) => ({ id: p.id, name: p.name, uebungen: lebt(D.plan_uebungen).filter((e) => e.plan === p.id).sort((a, b) => a.reihenfolge - b.reihenfolge)
       .map((e) => ({ uebung: e.uebung, name: name.get(e.uebung), saetze: e.saetze, wdh: `${e.wdh_von}-${e.wdh_bis}`, pause_sek: e.pause_sek, startgewicht: e.startgewicht ?? undefined, vorgabe: e.vorgabe?.gewicht })) })),
+    kurzprogramme: lebt(D.plaene).filter((p) => p.art === 'kurz').map((p) => ({ id: p.id, name: p.name, minuten: Math.round(kurzDauer(p) / 60), schritte: p.schritte.map((s) => s.name) })),
     uebungen: lebt(D.uebungen).filter((u) => u.status !== 'gesperrt').map((u) => [u.id, u.name, u.muskelgruppe, u.gewichtsart].join(' | ')),
     gesperrt: lebt(D.uebungen).filter((u) => u.status === 'gesperrt').map((u) => u.name),
     letzte_trainings: trainings.map((t) => ({ wann: tage(t.beginn), einheit: `${t.plan_name}${t.entlastung ? ' (Entlastungswoche, absichtlich leichter)' : ''}`, saetze: lebt(D.saetze).filter((s) => s.training === t.id).sort((a, b) => a.erstellt_am.localeCompare(b.erstellt_am))
@@ -103,7 +109,8 @@ export const istWarnzeichen = (t) => /taubheit|\btaub\b|gelähmt|lähmung|inkont
 /** Prüft jeden Vorschlag gegen die festen Regeln. Ändert nichts, liefert Anzeigezeilen und die zu speichernden Datensätze. */
 export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId = () => crypto.randomUUID()) {
   const plaene = lebt(D.plaene).filter((p) => p.aktiv), U = new Map(lebt(D.uebungen).map((u) => [u.id, u]));
-  const alt = new Map(D.plan_uebungen.map((e) => [e.id, e])); let pe = lebt(D.plan_uebungen).map((e) => ({ ...e }));
+  const kurz = lebt(D.plaene).filter((p) => p.art === 'kurz'), neuePlaene = [], kennung = new Map(), gesperrt = D.uebungen.filter((u) => u.status === 'gesperrt' && !u.geloescht).map((u) => u.name.toLowerCase());
+  const alt = new Map([...D.plaene, ...D.plan_uebungen].map((e) => [e.id, e])); let pe = lebt(D.plan_uebungen).map((e) => ({ ...e }));
   const zeilen = [], neueUebungen = [], nein = (g) => { throw new Error(g); };
   const imPlan = (p) => pe.filter((e) => e.plan === p.id && !e.geloescht).sort((a, b) => a.reihenfolge - b.reihenfolge);
   const ordne = (liste) => liste.forEach((e, i) => { e.reihenfolge = i + 1; });
@@ -130,6 +137,14 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
     }
     return t;
   };
+  const freierName = (roh, eigene) => { const n = String(roh || '').trim().replace(/\s+/g, ' ').slice(0, 30) || nein('Der Name fehlt.'); if ([...plaene, ...kurz, ...neuePlaene].some((x) => x.id !== eigene && x.name.toLowerCase() === n.toLowerCase())) nein(`„${n}“ gibt es schon.`); return n; };
+  const schritteAus = (a, sekVorher) => {
+    const l = (Array.isArray(a.schritte) ? a.schritte : []).filter((s) => s?.name).slice(0, 30); if (!l.length) nein('Dem Kurzprogramm fehlen die Übungen.');
+    const boese = l.find((s) => gesperrt.some((g) => String(s.name).toLowerCase().includes(g))); if (boese) nein(`${boese.name} ist gesperrt.`);
+    const sek = a.minuten == null ? sekVorher || 50 : verteile(l.length, a.minuten, 10) || nein(`${l.length} Übungen passen nicht sinnvoll in ${a.minuten} Minuten.`);
+    return l.map((s) => ({ name: String(s.name).trim().slice(0, 60), je_seite: s.je_seite === true, hinweis: String(s.hinweis || '').trim().slice(0, 200), sek }));
+  };
+  const alsText = (p) => `${p.schritte.length} Übungen, ${Math.round(kurzDauer(p) / 60)} Minuten: ${p.schritte.map((s) => s.name).join(', ')}`;
   for (const a of aenderungen) {
     const sicherung = pe.map((e) => ({ ...e }));
     try {
@@ -142,9 +157,22 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
         const u = { id: neueId(), erstellt_am: jetzt, geloescht: false, name, muskelgruppe: String(a.muskelgruppe || 'Andere').slice(0, 40), geraet: '', gewichtsart: art, schritt: art === 'je_hantel' ? 1 : 2.5, hinweis: '', alternativen: [], status: 'aktiv', einseitig: false };
         U.set(a.uebung, u); U.set(u.id, u); neueUebungen.push(u); zeilen.push({ ok: true, text: `Neue Übung: ${name}` }); continue;
       }
+      if (a.aktion === 'einheit_anlegen') {
+        const p = { id: neueId(), erstellt_am: jetzt, geloescht: false, name: freierName(a.name), position: Math.max(0, ...plaene.map((x) => x.position)) + 1, aktiv: true };
+        if (a.plan) kennung.set(a.plan, p); plaene.push(p); neuePlaene.push(p); zeilen.push({ ok: true, neu: p.id, plan: p.position, text: `Neue Einheit: ${p.name}` }); continue;
+      }
+      if (a.aktion === 'kurzprogramm_anlegen') {
+        const p = { id: neueId(), erstellt_am: jetzt, geloescht: false, art: 'kurz', aktiv: false, position: 100 + kurz.length + neuePlaene.length, wechsel_sek: 10, name: freierName(a.name), schritte: schritteAus(a) };
+        pruefeKurz(p); neuePlaene.push(p); zeilen.push({ ok: true, plan: 4, text: `Neues Kurzprogramm ${p.name}: ${alsText(p)}` }); continue;
+      }
+      if (a.aktion === 'kurzprogramm_aendern') {
+        const da = kurz.find((x) => x.id === a.plan || x.name === a.plan) || (kurz.length === 1 ? kurz[0] : nein('Dieses Kurzprogramm gibt es nicht.'));
+        const p = { ...da, name: a.name ? freierName(a.name, da.id) : da.name, schritte: schritteAus(a, da.schritte[0]?.sek) }; pruefeKurz(p);
+        const i = neuePlaene.findIndex((x) => x.id === p.id); if (i < 0) neuePlaene.push(p); else neuePlaene[i] = p; zeilen.push({ ok: true, plan: 4, text: `${p.name} neu: ${alsText(p)}` }); continue;
+      }
       const u = U.get(a.uebung) || nein('Diese Übung gibt es in der App nicht.');
       const mit = a.plan ? [] : plaene.filter((x) => imPlan(x).some((e) => e.uebung === u.id)); // die KI lässt die Einheit manchmal weg
-      const p = plaene.find((x) => x.id === a.plan || x.name === a.plan) || (mit.length === 1 ? mit[0] : nein(a.plan ? 'Diese Einheit gibt es nicht.' : `Bei ${u.name} fehlt die Einheit. Schreib dazu, ob A, B oder C gemeint ist.`));
+      const p = kennung.get(a.plan) || plaene.find((x) => x.id === a.plan || x.name === a.plan) || (mit.length === 1 ? mit[0] : nein(a.plan ? 'Diese Einheit gibt es nicht.' : `Bei ${u.name} fehlt die Einheit. Schreib dazu, ob A, B oder C gemeint ist.`));
       const e = pe.find((x) => x.plan === p.id && x.uebung === u.id && !x.geloescht);
       if (a.aktion !== 'hinzufuegen' && !e) nein(`${u.name} steht nicht in ${p.name}.`);
       let zeile;
@@ -166,7 +194,10 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
       zeilen.push({ ok: true, plan: p.position, text: `${p.name}: ${zeile}` });
     } catch (f) { pe = sicherung; zeilen.push({ ok: false, text: f.message }); }
   }
+  for (const p of neuePlaene.filter((x) => x.art !== 'kurz' && !imPlan(x).length)) { // nie eine leere Einheit anlegen
+    neuePlaene.splice(neuePlaene.indexOf(p), 1); plaene.splice(plaene.indexOf(p), 1); const i = zeilen.findIndex((z) => z.neu === p.id); zeilen[i] = { ok: false, text: `Der Einheit ${p.name} fehlen Übungen.` };
+  }
   for (const p of plaene) { const n = imPlan(p).reduce((s, e) => s + e.saetze, 0); if (n > 22 && imPlan(p).some((e) => JSON.stringify(e) !== JSON.stringify(alt.get(e.id)))) zeilen.push({ hinweis: true, text: `${p.name} hätte dann ${n} Sätze. Das ist viel für eine Einheit.` }); }
-  const schreiben = [...neueUebungen.filter((u) => pe.some((e) => e.uebung === u.id)).map((u) => ['uebungen', u]), ...pe.filter((e) => JSON.stringify(e) !== JSON.stringify(alt.get(e.id))).map((e) => ['plan_uebungen', e])];
+  const schreiben = [...neuePlaene.map((p) => ['plaene', p]), ...neueUebungen.filter((u) => pe.some((e) => e.uebung === u.id)).map((u) => ['uebungen', u]), ...pe.filter((e) => JSON.stringify(e) !== JSON.stringify(alt.get(e.id))).map((e) => ['plan_uebungen', e])];
   return { zeilen, schreiben, zurueck: schreiben.map(([t, d]) => [t, alt.get(d.id) || { ...d, geloescht: true }]) };
 }

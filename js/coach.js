@@ -13,7 +13,7 @@ export function coach() {
   if (!D.backup) return [h('h1', {}, 'Coach'), h('p', {}, 'Der Coach läuft über dein Google-Skript. Verbinde zuerst unter „Mehr“ das Backup.')];
   const feld = h('textarea', { id: 'frage', rows: 2, 'aria-label': 'Nachricht an den Coach', placeholder: 'Schreib, was du ändern oder wissen willst', oninput: (e) => { eingabe = e.target.value; } });
   feld.value = eingabe;
-  const vorschlaege = ['Ersetze eine Übung in Training A durch eine Maschine.', 'Wie sieht mein Training bisher aus?', 'Passt mein Plan zu meinen Beschwerden?'];
+  const vorschlaege = ['Ersetze eine Übung in Training A durch eine Maschine.', 'Erstelle ein Kurzprogramm für zuhause: 10 Übungen in 10 Minuten, Dehnen und Mobilität.', 'Wie sieht mein Training bisher aus?', 'Passt mein Plan zu meinen Beschwerden?'];
   const faellig = K.wocheFaellig(D, D.wochenfeedback);
   return [h('div', { class: 'reihe' }, h('h1', {}, 'Coach'), verlauf.length > 0 && knopf('Neu beginnen', async () => { await merke([]); await zeige(); }, 'schlicht')),
     knopf([h('strong', {}, 'Wochen-Feedback holen'), h('small', {}, faellig ? `Bereit für ${K.wochenDaten(D).zeitraum}` : D.wochenfeedback ? 'Zuletzt geholt: ' + new Date(D.wochenfeedback).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'numeric' }) : 'Rückblick auf die letzten 7 Tage mit Vorschlägen')], wochenFeedback, faellig ? 'wknopf ton' : 'wknopf', { disabled: sendet }),

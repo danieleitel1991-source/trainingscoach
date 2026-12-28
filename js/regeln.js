@@ -138,3 +138,25 @@ export function gepackt(stand, liste, jetzt = Date.now()) {
 }
 /** Ein Punkt je Zeile, ohne Leerzeilen und Doppelte. */
 export const lesePunkte = (text) => [...new Set(text.split('\n').map((z) => z.trim().replace(/\s+/g, ' ').slice(0, 60)).filter(Boolean))].slice(0, 60);
+
+// ---------- Kurzprogramme ----------
+const wechsel = (p) => p.wechsel_sek ?? 10;
+/** Gesamtdauer in Sekunden, mit der Wechselzeit vor jeder Übung. */
+export const kurzDauer = (p) => p.schritte.reduce((n, s) => n + s.sek + wechsel(p), 0);
+/** Gleiche Dauer je Übung für eine Gesamtzeit, oder null, wenn das nicht sinnvoll aufgeht. */
+export function verteile(anzahl, minuten, wechselSek = 10) {
+  const s = Math.floor((minuten * 60) / anzahl) - wechselSek; return anzahl > 0 && s >= 15 && s <= 300 ? s : null;
+}
+/** Zeitabschnitte des geführten Ablaufs: bereit machen, dann üben. Übungen je Seite werden halbiert. */
+export const abschnitte = (p) => p.schritte.flatMap((s, nr) => [...(wechsel(p) > 0 ? [{ nr, art: 'bereit', sek: wechsel(p) }] : []),
+  ...(s.je_seite ? [{ nr, art: 'seite1', sek: s.sek / 2 }, { nr, art: 'seite2', sek: s.sek / 2 }] : [{ nr, art: 'los', sek: s.sek }])]);
+export function pruefeSchritt(s) {
+  if (!s.name) throw new Error('Gib der Übung einen Namen.');
+  if (!Number.isInteger(s.sek) || s.sek < 10 || s.sek > 600) throw new Error(`${s.name}: Trage 10 bis 600 Sekunden ein.`);
+}
+export function pruefeKurz(p) {
+  if (!p.name) throw new Error('Gib dem Kurzprogramm einen Namen.');
+  if (!p.schritte.length) throw new Error('Füge mindestens eine Übung hinzu.');
+  if (p.schritte.length > 30) throw new Error('Höchstens 30 Übungen.');
+  p.schritte.forEach(pruefeSchritt);
+}

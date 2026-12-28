@@ -4,6 +4,7 @@ import * as L from './logik.js';
 import { h, D, knopf, melde, dialog, zu, lebt, zeige, frage, steller, heute } from './app.js';
 import { symbol, uebungWaehlen } from './aktiv.js';
 import { partner } from './regeln.js';
+import { kurzPlaene, neuesProgramm, programme } from './kurz.js';
 
 const plaene = () => lebt(D.plaene).filter((p) => p.aktiv).sort((a, b) => a.position - b.position);
 const eintraege = (planId) => lebt(D.plan_uebungen).filter((e) => e.plan === planId).sort((a, b) => a.reihenfolge - b.reihenfolge);
@@ -16,7 +17,7 @@ export function planSeite() {
   const gesperrt = lebt(D.uebungen).filter((u) => u.status === 'gesperrt');
   return [h('h1', {}, 'Dein Plan'), h('p', { class: 'leise' }, 'Tippe auf eine Übung, um Sätze, Wiederholungen oder Pause zu ändern.'),
     lebt(D.trainings).some((t) => t.status === 'laeuft') && h('div', { class: 'meldung' }, h('p', {}, 'Gerade läuft ein Training. Was du hier änderst, gilt erst ab dem nächsten.')),
-    pl.map(karte),
+    pl.map(karte), knopf([symbol('frei'), 'Neue Einheit'], neueEinheit, 'breit mitbild'), kurzPlaene(),
     gesperrt.length > 0 && [h('h2', {}, 'Gesperrte Übungen'), h('p', { class: 'leise' }, 'Werden nie als Alternative vorgeschlagen: ', gesperrt.map((u) => u.name).join(', '))]];
 }
 
@@ -24,7 +25,7 @@ function karte(p) {
   const l = eintraege(p.id), saetze = l.reduce((n, e) => n + e.saetze, 0);
   return h('section', { class: 'plankarte', 'data-pos': p.position },
     h('header', {}, h('div', {}, h('h2', {}, p.name), h('p', {}, `${l.length} ${l.length === 1 ? 'Übung' : 'Übungen'}, ${saetze} Sätze`)),
-      knopf([symbol('stift'), 'Umbenennen'], () => umbenennen(p), 'aufkopf', { 'aria-label': `${p.name} umbenennen` })),
+      knopf([symbol('stift'), 'Bearbeiten'], () => umbenennen(p), 'aufkopf', { 'aria-label': `${p.name} umbenennen oder löschen` })),
     h('ol', { class: 'planliste' }, l.map((e, i) => { const u = uebung(e.uebung);
       return h('li', {}, h('button', { type: 'button', onclick: () => bearbeiten(p, e) }, h('span', { class: 'nr' }, String(i + 1)),
         h('span', { class: 'name' }, h('strong', {}, u.name), u.muskelgruppe && h('small', {}, u.muskelgruppe), partner(l, i) >= 0 && h('small', { class: 'paarhinweis' }, `Supersatz mit ${uebung(l[partner(l, i)].uebung).name}`)), h('span', { class: 'wert' }, `${e.saetze} × ${e.wdh_von}–${e.wdh_bis}`))); })),
@@ -33,16 +34,40 @@ function karte(p) {
 
 function umbenennen(p) {
   const ein = h('input', { id: 'p-name', maxlength: 30, autocomplete: 'off', value: p.name, onfocus: (ev) => ev.target.select() });
-  dialog(h('h1', {}, 'Einheit umbenennen'), h('label', { for: 'p-name' }, 'Name'), ein,
+  dialog(h('h1', {}, 'Einheit bearbeiten'), h('label', { for: 'p-name' }, 'Name'), ein,
     h('p', { class: 'leise klein' }, 'Bereits erledigte Trainings behalten im Verlauf ihren alten Namen.'),
+    plaene().length > 1 && knopf('Einheit löschen', () => frage(`${p.name} löschen?`, 'Die Einheit fällt aus der Reihenfolge. Deine bisherigen Trainings und Werte bleiben erhalten.', 'Löschen', async () => {
+      await db.speichere('plaene', { ...p, geloescht: true }); await zeige();
+      setTimeout(() => melde(`${p.name} gelöscht.`, knopf('Rückgängig', async () => { await db.speichere('plaene', { ...p, geloescht: false }); await zeige(); melde('Wieder da.'); }), 8000));
+    }), 'gefahr breit'),
     h('div', { class: 'zeile unten' }, knopf('Zurück', zu), knopf('Speichern', async () => {
       const name = ein.value.trim().replace(/\s+/g, ' ');
       if (!name) throw new Error('Gib der Einheit einen Namen.');
-      if (plaene().some((x) => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error(`„${name}“ gibt es schon. Wähle einen anderen Namen.`);
+      if ([...plaene(), ...programme()].some((x) => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error(`„${name}“ gibt es schon. Wähle einen anderen Namen.`);
       if (name !== p.name) await db.speichere('plaene', { ...p, name });
       zu(); await zeige(); melde('Umbenannt.');
     }, 'ton')));
   ein.focus();
+}
+
+/** Krafteinheiten kommen ans Ende der Reihenfolge. Gespeichert wird erst mit der ersten Übung, damit nie eine leere Einheit dran ist. */
+function neueEinheit() {
+  dialog(h('h1', {}, 'Was möchtest du anlegen?'), h('div', { class: 'wahl gross' },
+    knopf([symbol('heute'), h('span', {}, h('strong', {}, 'Krafteinheit'), h('small', {}, 'Mit Gewichten, Sätzen und Vorschlägen. Kommt in der Reihenfolge ans Ende.'))], einheitName, 'mitbild'),
+    knopf([symbol('check'), h('span', {}, h('strong', {}, 'Kurzprogramm'), h('small', {}, 'Dehnen oder Mobilität mit Timer, zum Beispiel 10 Übungen in 10 Minuten.'))], neuesProgramm, 'mitbild')),
+    h('div', { class: 'zeile' }, knopf('Zurück', zu)));
+}
+function einheitName() {
+  const ein = h('input', { id: 'p-neu', maxlength: 30, autocomplete: 'off', placeholder: 'z. B. Training D' });
+  dialog(h('h1', {}, 'Neue Krafteinheit'), h('label', { for: 'p-neu' }, 'Name'), ein, h('div', { class: 'zeile unten' }, knopf('Zurück', neueEinheit), knopf('Weiter zur ersten Übung', () => {
+    const name = ein.value.trim().replace(/\s+/g, ' '); if (!name) throw new Error('Gib der Einheit einen Namen.');
+    if ([...plaene(), ...programme()].some((x) => x.name.toLowerCase() === name.toLowerCase())) throw new Error(`„${name}“ gibt es schon. Wähle einen anderen Namen.`);
+    uebungWaehlen(`Erste Übung in ${name}`, async (u) => {
+      const id = crypto.randomUUID(), p = { id, name, position: Math.max(0, ...plaene().map((x) => x.position)) + 1, aktiv: true };
+      await db.speichereAlle([['plaene', p], ['plan_uebungen', { plan: id, uebung: u.id, reihenfolge: 1, saetze: 3, wdh_von: 8, wdh_bis: 12, pause_sek: 90, startgewicht: null, zielgewicht: null, vorgabe: null }]]);
+      await zeige(); bearbeiten(p, eintraege(id)[0], null, true);
+    });
+  }, 'ton'))); ein.focus();
 }
 
 function hinzufuegen(p) {
