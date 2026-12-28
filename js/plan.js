@@ -3,6 +3,7 @@ import * as db from './db.js';
 import * as L from './logik.js';
 import { h, D, knopf, melde, dialog, zu, lebt, zeige, frage, steller, heute } from './app.js';
 import { symbol, uebungWaehlen } from './aktiv.js';
+import { partner } from './regeln.js';
 
 const plaene = () => lebt(D.plaene).filter((p) => p.aktiv).sort((a, b) => a.position - b.position);
 const eintraege = (planId) => lebt(D.plan_uebungen).filter((e) => e.plan === planId).sort((a, b) => a.reihenfolge - b.reihenfolge);
@@ -26,7 +27,7 @@ function karte(p) {
       knopf([symbol('stift'), 'Umbenennen'], () => umbenennen(p), 'aufkopf', { 'aria-label': `${p.name} umbenennen` })),
     h('ol', { class: 'planliste' }, l.map((e, i) => { const u = uebung(e.uebung);
       return h('li', {}, h('button', { type: 'button', onclick: () => bearbeiten(p, e) }, h('span', { class: 'nr' }, String(i + 1)),
-        h('span', { class: 'name' }, h('strong', {}, u.name), u.muskelgruppe && h('small', {}, u.muskelgruppe)), h('span', { class: 'wert' }, `${e.saetze} × ${e.wdh_von}–${e.wdh_bis}`))); })),
+        h('span', { class: 'name' }, h('strong', {}, u.name), u.muskelgruppe && h('small', {}, u.muskelgruppe), partner(l, i) >= 0 && h('small', { class: 'paarhinweis' }, `Supersatz mit ${uebung(l[partner(l, i)].uebung).name}`)), h('span', { class: 'wert' }, `${e.saetze} × ${e.wdh_von}–${e.wdh_bis}`))); })),
     knopf([symbol('frei'), 'Übung hinzufügen'], () => hinzufuegen(p), 'dazu'));
 }
 
@@ -71,6 +72,9 @@ function bearbeiten(p, e, x, neu = false) {
       h('p', { class: 'leise klein' }, 'Damit ist dein erster Satz vorausgefüllt. Danach zählen deine letzten Werte.')],
     h('h2', {}, 'Reihenfolge'),
     h('div', { class: 'zeile' }, knopf([symbol('hoch'), 'Nach oben'], schiebe(-1), 'mitbild', { disabled: i === 0 }), knopf([symbol('runter'), 'Nach unten'], schiebe(1), 'mitbild', { disabled: i === l.length - 1 })),
+    l.length > 1 && [h('h2', {}, 'Supersatz'), partner(l, i) >= 0
+      ? h('div', { class: 'wahl' }, knopf([symbol('paar'), `Im Wechsel mit ${uebung(l[partner(l, i)].uebung).name}. Lösen`], async () => { const k = l[i].superset; await schreibe(l.filter((y) => y.superset === k).map((y) => ({ ...y, superset: null }))); await zeige(); wieder(); }, 'mitbild'))
+      : h('div', { class: 'wahl' }, knopf([symbol('paar'), 'Mit einer anderen Übung abwechseln'], () => paaren(p, e, wieder), 'mitbild'))],
     h('h2', {}, 'Übung'),
     h('div', { class: 'wahl' },
       knopf([symbol('tausch'), 'Gegen eine andere Übung tauschen'], () => uebungWaehlen(`${u.name} tauschen`, async (n) => {
@@ -91,6 +95,13 @@ function bearbeiten(p, e, x, neu = false) {
       await schreibe([{ ...D.plan_uebungen.find((y) => y.id === e.id), ...x }]);
       zu(); await zeige(); melde(`Gespeichert. ${GILT}`);
     }, 'ton'))));
+}
+
+function paaren(p, e, zurueck) {
+  const l = eintraege(p.id), frei = l.filter((y, n) => y.id !== e.id && partner(l, n) < 0);
+  dialog(h('h1', {}, 'Supersatz'), h('p', { class: 'leise' }, 'Zwei Übungen im Wechsel, Pause erst nach beiden. Das spart Zeit. Nimm am besten zwei Übungen für verschiedene Muskeln und Geräte, die nah beieinanderstehen.'),
+    frei.length ? h('div', { class: 'wahl' }, frei.map((y) => knopf(`${uebung(y.uebung).name} (${uebung(y.uebung).muskelgruppe || 'Andere'})`, async () => { const k = crypto.randomUUID(); await schreibe([l.find((z) => z.id === e.id), y].map((z) => ({ ...z, superset: k }))); await zeige(); zurueck(); melde(`Gespeichert. ${GILT}`); }))) : h('p', {}, 'Alle anderen Übungen sind schon vergeben.'),
+    h('div', { class: 'zeile' }, knopf('Zurück', zurueck)));
 }
 
 /** Ändert die Übung selbst. Das gilt überall, wo sie vorkommt. */

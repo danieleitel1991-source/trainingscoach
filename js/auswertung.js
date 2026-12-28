@@ -23,7 +23,7 @@ export function bremse(beschwerden, jetzt = new Date()) {
 const wochen = (n) => (n < 14 ? `${n} Tage` : `${Math.floor(n / 7)} Wochen`);
 
 /** Vorschlag vor dem ersten Satz. Ändert nie selbst etwas. art: hoch, runter, halten, ersetzen */
-export function vorschlag({ eintrag, uebung, verlauf, vorgabe = null, beschwerden = [], schmerzHeute = false }, jetzt = new Date()) {
+export function vorschlag({ eintrag, uebung, verlauf, vorgabe = null, beschwerden = [], schmerzHeute = false, ruhig = null, entlastung = false }, jetzt = new Date()) {
   const letzte = verlauf[0]; if (!letzte || vorgabe != null || uebung.status === 'gesperrt') return null;
   const weh = (v) => v?.saetze.some((s) => s.schmerz > 0);
   if (weh(letzte)) return weh(verlauf[1]) ? { art: 'ersetzen', text: 'Nimm heute eine andere Übung', grund: 'Hier hattest du zweimal in Folge Schmerzen.' } : null; // der Schmerzhinweis steht schon da
@@ -31,6 +31,7 @@ export function vorschlag({ eintrag, uebung, verlauf, vorgabe = null, beschwerde
   const s = letzte.saetze, basis = Math.max(...s.map((x) => x.gewicht)), schritt = uebung.schritt || 2.5, koerper = uebung.gewichtsart === 'koerpergewicht';
   const runter = (g, grund) => (g > 0 ? { art: 'runter', gewicht: rund(g), basis, wdh: eintrag.wdh_von, grund } : null);
   const alt = tageSeit(letzte.datum, jetzt);
+  if (entlastung) return (basis > 0 && runter(basis - Math.max(schritt, Math.floor((basis * 0.1) / schritt) * schritt), 'Entlastungswoche: leichter und weniger Sätze.')) || { art: 'halten', text: 'Heute locker', grund: 'Entlastungswoche: Hör auf, solange noch 3 bis 4 Wiederholungen gehen.' };
   if (alt > 21 && basis > 0) { const v = runter(basis - Math.max(schritt, Math.floor((basis * 0.1) / schritt) * schritt), `Das letzte Mal ist ${wochen(alt)} her. Steig etwas leichter ein.`); if (v) return v; }
   const halte = (text, grund = '') => ({ art: 'halten', text, grund });
   const bleib = basis > 0 ? `Bleib bei ${kg(basis)} kg` : 'Bleib beim Körpergewicht';
@@ -43,6 +44,7 @@ export function vorschlag({ eintrag, uebung, verlauf, vorgabe = null, beschwerde
   const b = bremse(beschwerden, jetzt), n = b && tageSeit(b.zeitpunkt, jetzt);
   if (b) return halte('Heute nicht steigern', `${b.art} ${b.region} ${b.staerke}/10, ${n <= 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`} eingetragen.`);
   if (schmerzHeute) return halte('Heute nicht steigern', 'Du hast in diesem Training schon Schmerzen eingetragen.');
+  if (ruhig) return halte('Heute nicht steigern', ruhig);
   const rir = s[s.length - 1].rir;
   if (rir == null) return halte(bleib, 'Alle Sätze am oberen Ende. Tippe heute nach dem letzten Satz an, wie viel noch ging. Dann kann die App steigern.');
   if (s.some((x) => x.rir === 0)) return halte(bleib, 'Alle Sätze am oberen Ende, aber ohne Reserve. Festige das erst.');

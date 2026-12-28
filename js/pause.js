@@ -1,5 +1,5 @@
 // Pausenuhr mit Ton und Vibration, dazu das Anlassen des Bildschirms während des Trainings.
-const STANDARD = { ton: true, vibration: true, wach: true };
+const STANDARD = { ton: true, vibration: true, wach: true, aufwaermen: true };
 let an = STANDARD, bis = 0, dauer = 1, gemeldet = true, ctx = null, geplant = [], sperre = null, ruheUhr;
 
 export const einstellen = (e) => { an = { ...STANDARD, ...e }; };

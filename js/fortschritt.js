@@ -2,9 +2,34 @@
 import * as db from './db.js';
 import * as L from './logik.js';
 import * as A from './auswertung.js';
+import * as R from './regeln.js';
 import { h, D, knopf, melde, dialog, zu, chips, lebt, zeige, satzText, datum } from './app.js';
 import { svg } from './aktiv.js';
 import { muskelkarte, wochenBalken, kalenderBild, tonnen } from './grafik.js';
+
+// ---------- Ziele und Stillstand ----------
+function zielKarte() {
+  const l = R.ziele(D);
+  return h('section', { class: 'karte' }, h('div', { class: 'reihe' }, h('h2', {}, 'Weg zum Ziel'), knopf('Ziele festlegen', zieleAendern, 'schlicht')),
+    !l.length && h('p', { class: 'leise' }, 'Lege für einzelne Übungen ein Zielgewicht fest. Hier siehst du dann, wie weit du schon bist.'),
+    h('div', { class: 'muskeln' }, l.map((z) => h('div', { class: 'muskel' }, h('span', {}, z.uebung.name), h('span', { class: 'wert' }, z.jetzt == null ? `Ziel ${L.kg(z.ziel)} kg` : `${L.kg(z.jetzt)} von ${L.kg(z.ziel)} kg`), h('div', { class: 'spur' }, h('i', { class: 'soll', style: 'width:100%' }), z.anteil > 0 && h('i', { class: z.anteil >= 1 ? 'ist voll' : 'ist', style: `width:${z.anteil * 100}%` }))))),
+    l.length > 0 && h('p', { class: 'leise klein' }, 'Es zählt das schwerste Gewicht aus deinem letzten Training, sonst dein Startgewicht.'));
+}
+function zieleAendern() {
+  const drin = new Set(lebt(D.plan_uebungen).map((e) => e.uebung)), l = lebt(D.uebungen).filter((u) => (drin.has(u.id) || R.einst(D, `ziel:${u.id}`)) && !A.istUnterstuetzt(u) && u.status !== 'gesperrt').sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const felder = l.map((u) => [u, h('input', { id: `z-${u.id}`, inputmode: 'decimal', autocomplete: 'off', value: R.einst(D, `ziel:${u.id}`) ? L.kg(R.einst(D, `ziel:${u.id}`).wert) : '', placeholder: 'kein Ziel' })]);
+  dialog(h('h1', {}, 'Deine Ziele'), h('p', { class: 'leise' }, 'Gewicht in kg. Leer heißt kein Ziel. Die App steigert deshalb nicht schneller, das bleibt bei den vorsichtigen Vorschlägen.'),
+    felder.map(([u, ein]) => h('div', { class: 'zielzeile' }, h('label', { for: ein.id }, u.name, u.gewichtsart === 'je_hantel' ? ' (je Hantel)' : u.gewichtsart === 'koerpergewicht' ? ' (Zusatzgewicht)' : ''), ein)),
+    h('div', { class: 'zeile unten' }, knopf('Zurück', zu), knopf('Speichern', async () => {
+      const neu = []; for (const [u, ein] of felder) { const t = ein.value.trim(), w = t ? L.zahl(t) : null, alt = R.einst(D, `ziel:${u.id}`); if (t && !(w > 0 && w <= 500)) throw new Error(`${u.name}: Trage ein Gewicht zwischen 1 und 500 kg ein.`); if ((alt?.wert ?? null) !== w) neu.push(['einstellungen', w == null ? { ...alt, geloescht: true } : { id: `ziel:${u.id}`, art: 'ziel', wert: w }]); }
+      await db.speichereAlle(neu); zu(); await zeige(); melde('Ziele gespeichert.');
+    }, 'ton')));
+}
+function stillKarte() {
+  const l = R.stillstaende(D); if (!l.length) return null;
+  return h('section', { class: 'karte' }, h('h2', {}, 'Kommt gerade nicht voran'), h('ul', { class: 'liste' }, l.map((x) => h('li', {}, h('strong', {}, x.uebung.name), h('div', { class: 'leise klein' }, `In den letzten 3 Trainings nicht stärker als davor (${x.trainings} Trainings in ${x.tage} Tagen).`)))),
+    h('p', { class: 'leise klein' }, 'Das ist normal und kein Grund zur Sorge. Oft helfen mehr Schlaf und Essen, eine leichtere Woche oder für einige Wochen eine andere Übung.'));
+}
 
 let teil = 'Überblick', zurueck = 0;
 const kurz = (t) => new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'short' });
@@ -18,11 +43,12 @@ export function fortschritt() {
 // ---------- Überblick ----------
 function ueberblick() {
   const w = A.volumenWochen(D, 8), k = A.kalender(D, 12), tage = k.flat().filter((t) => t.kraft > 0).length, rek = A.rekordeZuletzt(D).slice(0, 6), u = A.ueberblick(D);
-  if (!w.some((x) => x.einheiten) && !tage) return h('p', {}, 'Nach deinem ersten abgeschlossenen Training siehst du hier Kalender, bewegtes Gewicht und Rekorde.');
+  if (!w.some((x) => x.einheiten) && !tage) return [zielKarte(), h('p', {}, 'Nach deinem ersten abgeschlossenen Training siehst du hier Kalender, bewegtes Gewicht und Rekorde.')];
   return [h('section', { class: 'karte' }, h('div', { class: 'reihe' }, h('h2', {}, 'Trainingstage'), h('span', { class: 'leise klein' }, `${tage} in 12 Wochen`)), kalenderBild(k, `${tage} Trainingstage in den letzten 12 Wochen`),
       h('p', { class: 'leise klein legende' }, h('i', { class: 'k1' }), 'Krafttraining', h('i', { class: 'k2' }), 'andere Aktivität', u.serie > 0 && h('strong', {}, `${u.serie} ${u.serie === 1 ? 'Woche' : 'Wochen'} in Folge`))),
     h('section', { class: 'karte' }, h('div', { class: 'reihe' }, h('h2', {}, 'Bewegtes Gewicht'), h('span', { class: 'leise klein' }, 'je Woche')), h('p', { class: 'summe' }, h('strong', {}, tonnen(w[7].kg)), ' diese Woche'),
       wochenBalken(w, `Bewegtes Gewicht je Woche, diese Woche ${tonnen(w[7].kg)}`), h('p', { class: 'leise klein' }, 'Gewicht mal Wiederholungen über alle Sätze. Kurzhanteln zählen doppelt, Körpergewicht ohne Zusatz zählt nicht.')),
+    zielKarte(), stillKarte(),
     rek.length > 0 && h('section', { class: 'karte' }, h('h2', {}, 'Rekorde der letzten 30 Tage'), h('ul', { class: 'liste' }, rek.map((r) => h('li', { class: 'goldstreifen' }, h('strong', {}, r.uebung.name), h('div', { class: 'wert' }, r.text), h('div', { class: 'leise klein' }, datum(r.datum))))))];
 }
 
@@ -92,10 +118,15 @@ function gewicht() {
   const g = A.gewichtstrend(D.koerperdaten), neu = knopf('Gewicht eintragen', gewichtEintragen, 'haupt');
   if (!g.letzter) return h('div', { 'data-pos': 4 }, h('p', {}, 'Wiege dich am besten morgens und mehrmals pro Woche. Einzelne Tage schwanken, erst der Wochenschnitt sagt etwas aus.'), neu);
   const trend = g.diff == null ? 'Für den Vergleich mit der Vorwoche brauchst du in beiden Wochen mindestens drei Messungen.' : Math.abs(g.diff) < 0.05 ? 'Gegenüber den 7 Tagen davor unverändert.' : `${komma(Math.abs(g.diff))} kg ${g.diff > 0 ? 'mehr' : 'weniger'} als in den 7 Tagen davor.`;
-  return h('div', { 'data-pos': 4 }, h('p', { class: 'summe' }, h('strong', {}, `${komma(g.schnitt ?? g.letzter.gewicht)} kg`), g.schnitt == null ? ` am ${datum(g.letzter.datum)}` : g.anzahl === 1 ? ' aus einer Messung' : ' im 7-Tage-Schnitt'), h('p', {}, trend),
+  return h('div', { 'data-pos': 4 }, h('p', { class: 'summe' }, h('strong', {}, `${komma(g.schnitt ?? g.letzter.gewicht)} kg`), g.schnitt == null ? ` am ${datum(g.letzter.datum)}` : g.anzahl === 1 ? ' aus einer Messung' : ' im 7-Tage-Schnitt'), h('p', {}, trend), gewichtsziel(g.schnitt ?? g.letzter.gewicht),
     kurve(g.werte.slice(-180).map((e) => ({ t: +new Date(`${e.datum}T12:00`), y: e.gewicht, schnitt: e.schnitt, text: `${komma(e.gewicht)} kg, Schnitt ${komma(e.schnitt)} kg` })), `Körpergewicht, ${g.werte.length} Messungen`),
     h('p', { class: 'leise klein legende' }, h('i', { class: 'l1' }), 'einzelne Messung', h('i', { class: 'l2' }), '7-Tage-Schnitt'), neu,
     h('h2', {}, 'Bisher'), h('ul', { class: 'liste' }, [...g.werte].reverse().slice(0, 30).map((e) => h('li', { class: 'reihe' }, h('span', {}, datum(e.datum)), h('span', { class: 'wert' }, `${komma(e.gewicht)} kg `, knopf('Löschen', async () => { const { schnitt, ...alt } = e; await db.speichere('koerperdaten', { ...alt, geloescht: true }); await zeige(); melde('Gelöscht.', knopf('Rückgängig', async () => { await db.speichere('koerperdaten', { ...alt, geloescht: false }); await zeige(); melde('Wieder da.'); })); }, 'schlicht'))))));
+}
+function gewichtsziel(jetzt) {
+  const z = R.einst(D, 'ziel:koerpergewicht'), ein = h('input', { id: 'g-ziel', inputmode: 'decimal', autocomplete: 'off', value: z ? L.kg(z.wert) : '' }), d = z && z.wert - jetzt;
+  return h('div', { class: 'reihe' }, h('span', {}, z ? Math.abs(d) < 0.25 ? `Zielgewicht ${L.kg(z.wert)} kg erreicht` : `Noch ${komma(Math.abs(d))} kg bis zu deinem Ziel von ${L.kg(z.wert)} kg` : 'Noch kein Zielgewicht'), knopf(z ? 'Ändern' : 'Festlegen', () => dialog(h('h1', {}, 'Zielgewicht'), h('label', { for: 'g-ziel' }, 'Körpergewicht (kg), leer heißt kein Ziel'), ein,
+    h('div', { class: 'zeile' }, knopf('Zurück', zu), knopf('Speichern', async () => { const t = ein.value.trim(), w = t ? L.zahl(t) : null; if (t && !(w >= 30 && w <= 300)) throw new Error('Trage ein Gewicht zwischen 30 und 300 kg ein.'); if (w != null) await db.speichere('einstellungen', { id: 'ziel:koerpergewicht', art: 'ziel', wert: w }); else if (z) await db.speichere('einstellungen', { ...z, geloescht: true }); zu(); await zeige(); }, 'ton'))), 'schlicht'));
 }
 export function gewichtEintragen() {
   const heute = L.isoTag(), letzter = A.gewichtstrend(D.koerperdaten).letzter;

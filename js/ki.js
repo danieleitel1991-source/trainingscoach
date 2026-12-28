@@ -34,7 +34,7 @@ export function kontext(D, jetzt = new Date()) {
       .map((e) => ({ uebung: e.uebung, name: name.get(e.uebung), saetze: e.saetze, wdh: `${e.wdh_von}-${e.wdh_bis}`, pause_sek: e.pause_sek, startgewicht: e.startgewicht ?? undefined, vorgabe: e.vorgabe?.gewicht })) })),
     uebungen: lebt(D.uebungen).filter((u) => u.status !== 'gesperrt').map((u) => [u.id, u.name, u.muskelgruppe, u.gewichtsart].join(' | ')),
     gesperrt: lebt(D.uebungen).filter((u) => u.status === 'gesperrt').map((u) => u.name),
-    letzte_trainings: trainings.map((t) => ({ wann: tage(t.beginn), einheit: t.plan_name, saetze: lebt(D.saetze).filter((s) => s.training === t.id).sort((a, b) => a.erstellt_am.localeCompare(b.erstellt_am))
+    letzte_trainings: trainings.map((t) => ({ wann: tage(t.beginn), einheit: `${t.plan_name}${t.entlastung ? ' (Entlastungswoche, absichtlich leichter)' : ''}`, saetze: lebt(D.saetze).filter((s) => s.training === t.id).sort((a, b) => a.erstellt_am.localeCompare(b.erstellt_am))
       .map((s) => `${name.get(s.uebung)}: ${kg(s.gewicht)} kg x ${s.wdh}${s.rir != null ? `, RIR ${s.rir}` : ''}${s.schmerz ? `, Schmerz ${s.schmerz}/10 ${s.schmerzregion}` : ''}${s.notiz ? `, Notiz: ${s.notiz}` : ''}`) })),
     aktivitaeten: lebt(D.aktivitaeten).filter((a) => tageSeit(a.datum, jetzt) <= 21).map((a) => `${tage(a.datum)}: ${a.art}, ${a.dauer_min} min, ${a.anstrengung}${a.notiz ? `, ${a.notiz}` : ''}`),
     beschwerden: lebt(D.beschwerden).filter((b) => tageSeit(b.zeitpunkt, jetzt) <= 42).map((b) => `${tage(b.zeitpunkt)}: ${b.art} ${b.region} ${b.staerke}/10${b.ausloeser ? `, Auslöser: ${b.ausloeser}` : ''}${b.notiz ? `, ${b.notiz}` : ''}`),
@@ -116,7 +116,7 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
     if (von !== e.wdh_von || bis !== e.wdh_bis) { ganzzahl(von, 1, 30, 'Die Wiederholungszahl'); ganzzahl(bis, von, 30, 'Die obere Wiederholungszahl'); t.push(`${e.wdh_von}–${e.wdh_bis} → ${von}–${bis} Wiederholungen`); e.wdh_von = von; e.wdh_bis = bis; }
     if (a.pause_sek != null && a.pause_sek !== e.pause_sek) { t.push(`Pause ${e.pause_sek} → ${a.pause_sek} Sekunden`); e.pause_sek = ganzzahl(a.pause_sek, 30, 300, 'Die Pause'); }
     if (a.gewicht != null) {
-      const l = letzteSaetze(u.id, D.trainings, D.saetze).saetze, basis = l.length ? Math.max(...l.map((s) => s.gewicht)) : e.startgewicht;
+      const l = letzteSaetze(u.id, D.trainings.filter((t) => !t.entlastung), D.saetze).saetze, basis = l.length ? Math.max(...l.map((s) => s.gewicht)) : e.startgewicht;
       if (basis == null) nein(`Zu ${u.name} gibt es noch keine Werte. Taste dich selbst heran.`);
       if (/Unterstützung/.test(u.name)) nein('Bei Unterstützungsgewicht stellst du die Last selbst ein.');
       if (!(a.gewicht >= 0 && a.gewicht <= 500)) nein('Das Gewicht ist nicht plausibel.');
