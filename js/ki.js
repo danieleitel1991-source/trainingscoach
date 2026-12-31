@@ -1,6 +1,7 @@
 // Coach-Logik: was die KI bekommt und welche ihrer Vorschläge erlaubt sind. Ohne Bildschirm und Speicher, dadurch testbar.
-import { letzteSaetze, tageSeit, kg } from './logik.js';
+import { letzteSaetze, tageSeit, kg, istZeit, bereich, bereichNachTausch, ZEIT_SCHRITT } from './logik.js';
 import { bremse } from './auswertung.js';
+import { bremse as gesundBremse } from './gesund.js';
 import { kurzDauer, verteile, pruefeKurz } from './regeln.js';
 
 const lebt = (l) => l.filter((x) => !x.geloescht);
@@ -15,6 +16,7 @@ Verwende bei "plan", "uebung" und "neue_uebung" ausschließlich die IDs aus DATE
 Neue Krafteinheit: "einheit_anlegen" mit "name" und einer kurzen eigenen ID in "plan", danach je Übung ein "hinzufuegen" mit dieser ID in "plan". Sie kommt ans Ende der Reihenfolge.
 Dehnen, Mobilität, Yoga oder ein kurzes Training für zuhause ist keine Krafteinheit, sondern ein Kurzprogramm mit Timer: "kurzprogramm_anlegen" mit "name", "minuten" und "schritte". Nenne in "schritte" jede Übung mit kurzem deutschem Hinweis zur Ausführung. "je_seite" ist true, wenn beide Seiten nacheinander dran sind. Übungen dafür nicht mit "anlegen" erstellen. "kurzprogramm_aendern" braucht die ID in "plan" und immer die vollständige neue Liste. Bei Aktionen für Einheiten und Kurzprogramme bleibt "uebung" leer.
 Meide in Kurzprogrammen alles, was den gesperrten Übungen ähnelt oder zuletzt gemeldete Beschwerden reizen könnte.
+Übungen mit "auf Zeit" (zum Beispiel Plank) zählen in Sekunden: "wdh_von" und "wdh_bis" sind dort Sekunden je Satz, üblich 20 bis 60. Halteübungen legst du mit "messart": "zeit" an. Eine vorhandene Übung auf Zeit umstellen kann nur die Person selbst, unter Fortschritt > Übungen.
 Gesperrte Übungen nie vorschlagen. Bei Schmerz oder Beschwerden der letzten Tage nie steigern, sondern Alternative, weniger Last oder Pause vorschlagen. "gewicht" nur setzen, wenn es schon Werte zur Übung gibt.
 Du stellst keine Diagnosen und gibst keine medizinische Beratung. Verweise bei starken, zunehmenden oder unklaren Schmerzen an eine Arztpraxis.`;
 
@@ -27,21 +29,21 @@ const SCHEMA = { type: 'object', required: ['antwort', 'aenderungen'], propertie
     neue_uebung: { type: 'string', description: 'ID der Ersatzübung, nur bei ersetzen' },
     saetze: ganz, wdh_von: ganz, wdh_bis: ganz, pause_sek: ganz, gewicht: { type: 'number' }, position: { type: 'integer', description: 'Platz im Plan ab 1' },
     minuten: { type: 'integer', description: 'Gesamtdauer, nur bei Kurzprogrammen' }, schritte: { type: 'array', description: 'Nur bei Kurzprogrammen', items: { type: 'object', required: ['name', 'je_seite', 'hinweis'], properties: { name: text, je_seite: { type: 'boolean' }, hinweis: text } } },
-    name: text, muskelgruppe: text, gewichtsart: { type: 'string', enum: ['geraet', 'je_hantel', 'gesamt', 'koerpergewicht'] },
+    name: text, muskelgruppe: text, messart: { type: 'string', enum: ['wiederholungen', 'zeit'], description: 'Nur bei anlegen, zeit für Halteübungen' }, gewichtsart: { type: 'string', enum: ['geraet', 'je_hantel', 'gesamt', 'koerpergewicht'] },
   } } } } };
 
 /** Alles, was die KI sieht. */
 export function kontext(D, jetzt = new Date()) {
-  const name = new Map(D.uebungen.map((u) => [u.id, u.name])), tage = (w) => { const n = tageSeit(w, jetzt); return n <= 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
+  const U = new Map(D.uebungen.map((u) => [u.id, u])), name = new Map(D.uebungen.map((u) => [u.id, u.name])), tage = (w) => { const n = tageSeit(w, jetzt); return n <= 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`; };
   const trainings = lebt(D.trainings).filter((t) => t.status === 'abgeschlossen').sort((a, b) => b.beginn.localeCompare(a.beginn)).slice(0, 12);
   return {
     plaene: lebt(D.plaene).filter((p) => p.aktiv).sort((a, b) => a.position - b.position).map((p) => ({ id: p.id, name: p.name, uebungen: lebt(D.plan_uebungen).filter((e) => e.plan === p.id).sort((a, b) => a.reihenfolge - b.reihenfolge)
-      .map((e) => ({ uebung: e.uebung, name: name.get(e.uebung), saetze: e.saetze, wdh: `${e.wdh_von}-${e.wdh_bis}`, pause_sek: e.pause_sek, startgewicht: e.startgewicht ?? undefined, vorgabe: e.vorgabe?.gewicht })) })),
+      .map((e) => ({ uebung: e.uebung, name: name.get(e.uebung), saetze: e.saetze, wdh: `${e.wdh_von}-${e.wdh_bis}${istZeit(U.get(e.uebung)) ? ' Sekunden' : ''}`, pause_sek: e.pause_sek, startgewicht: e.startgewicht ?? undefined, vorgabe: e.vorgabe?.gewicht })) })),
     kurzprogramme: lebt(D.plaene).filter((p) => p.art === 'kurz').map((p) => ({ id: p.id, name: p.name, minuten: Math.round(kurzDauer(p) / 60), schritte: p.schritte.map((s) => s.name) })),
-    uebungen: lebt(D.uebungen).filter((u) => u.status !== 'gesperrt').map((u) => [u.id, u.name, u.muskelgruppe, u.gewichtsart].join(' | ')),
+    uebungen: lebt(D.uebungen).filter((u) => u.status !== 'gesperrt').map((u) => [u.id, u.name, u.muskelgruppe, u.gewichtsart, ...(istZeit(u) ? ['auf Zeit'] : [])].join(' | ')),
     gesperrt: lebt(D.uebungen).filter((u) => u.status === 'gesperrt').map((u) => u.name),
     letzte_trainings: trainings.map((t) => ({ wann: tage(t.beginn), einheit: `${t.plan_name}${t.entlastung ? ' (Entlastungswoche, absichtlich leichter)' : ''}`, saetze: lebt(D.saetze).filter((s) => s.training === t.id).sort((a, b) => a.erstellt_am.localeCompare(b.erstellt_am))
-      .map((s) => `${name.get(s.uebung)}: ${kg(s.gewicht)} kg x ${s.wdh}${s.rir != null ? `, RIR ${s.rir}` : ''}${s.schmerz ? `, Schmerz ${s.schmerz}/10 ${s.schmerzregion}` : ''}${s.notiz ? `, Notiz: ${s.notiz}` : ''}`) })),
+      .map((s) => `${name.get(s.uebung)}: ${istZeit(U.get(s.uebung)) ? `${s.gewicht ? `${kg(s.gewicht)} kg, ` : ''}${s.wdh} Sekunden${s.rir != null ? `, noch etwa ${s.rir * ZEIT_SCHRITT} Sekunden möglich` : ''}` : `${kg(s.gewicht)} kg x ${s.wdh}${s.rir != null ? `, RIR ${s.rir}` : ''}`}${s.schmerz ? `, Schmerz ${s.schmerz}/10 ${s.schmerzregion}` : ''}${s.notiz ? `, Notiz: ${s.notiz}` : ''}`) })),
     aktivitaeten: lebt(D.aktivitaeten).filter((a) => tageSeit(a.datum, jetzt) <= 21).map((a) => `${tage(a.datum)}: ${a.art}, ${a.dauer_min} min, ${a.anstrengung}${a.notiz ? `, ${a.notiz}` : ''}`),
     beschwerden: lebt(D.beschwerden).filter((b) => tageSeit(b.zeitpunkt, jetzt) <= 42).map((b) => `${tage(b.zeitpunkt)}: ${b.art} ${b.region} ${b.staerke}/10${b.ausloeser ? `, Auslöser: ${b.ausloeser}` : ''}${b.notiz ? `, ${b.notiz}` : ''}`),
   };
@@ -104,7 +106,9 @@ export function leseWoche(roh) {
 }
 
 /** Warnzeichen, die nicht in einen Chat gehören. */
-export const istWarnzeichen = (t) => /taubheit|\btaub\b|gelähmt|lähmung|inkontinen|(blase|urin|stuhl|darm).{0,30}(nicht|problem|kontroll|halten|verlier)/i.test(t);
+export const istWarnzeichen = (t) => /taubheit|\btaub\b|gelähmt|lähmung|harninkontinen|blasenschwäche|(blase|urin|wasser ?lassen).{0,30}(nicht|problem|kontroll|halten|verlier)/i.test(t);
+/** Kann ein Rückennotfall sein, bei Darmerkrankungen aber auch etwas anderes. Dann fragt die App nach, statt gleich auf die 112 zu verweisen. */
+export const istUnklar = (t) => /inkontinen|(stuhl|darm).{0,30}(kontroll|halten|verlier)/i.test(t);
 
 /** Prüft jeden Vorschlag gegen die festen Regeln. Ändert nichts, liefert Anzeigezeilen und die zu speichernden Datensätze. */
 export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId = () => crypto.randomUUID()) {
@@ -120,7 +124,8 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
     const t = [], ganzzahl = (v, min, max, was) => (Number.isInteger(v) && v >= min && v <= max ? v : nein(`${was} muss zwischen ${min} und ${max} liegen.`));
     if (a.saetze != null && a.saetze !== e.saetze) { t.push(`${e.saetze} → ${a.saetze} Sätze`); e.saetze = ganzzahl(a.saetze, 1, 6, 'Die Satzzahl'); }
     const von = a.wdh_von ?? e.wdh_von, bis = a.wdh_bis ?? e.wdh_bis;
-    if (von !== e.wdh_von || bis !== e.wdh_bis) { ganzzahl(von, 1, 30, 'Die Wiederholungszahl'); ganzzahl(bis, von, 30, 'Die obere Wiederholungszahl'); t.push(`${e.wdh_von}–${e.wdh_bis} → ${von}–${bis} Wiederholungen`); e.wdh_von = von; e.wdh_bis = bis; }
+    const z = istZeit(u);
+    if (von !== e.wdh_von || bis !== e.wdh_bis) { ganzzahl(von, z ? 5 : 1, z ? 600 : 30, z ? 'Die Haltezeit in Sekunden' : 'Die Wiederholungszahl'); ganzzahl(bis, von, z ? 600 : 30, z ? 'Die obere Haltezeit in Sekunden' : 'Die obere Wiederholungszahl'); t.push(`${e.wdh_von}–${e.wdh_bis} → ${von}–${bis} ${z ? 'Sekunden' : 'Wiederholungen'}`); e.wdh_von = von; e.wdh_bis = bis; }
     if (a.pause_sek != null && a.pause_sek !== e.pause_sek) { t.push(`Pause ${e.pause_sek} → ${a.pause_sek} Sekunden`); e.pause_sek = ganzzahl(a.pause_sek, 30, 300, 'Die Pause'); }
     if (a.gewicht != null) {
       const l = letzteSaetze(u.id, D.trainings.filter((t) => !t.entlastung), D.saetze).saetze, basis = l.length ? Math.max(...l.map((s) => s.gewicht)) : e.startgewicht;
@@ -130,6 +135,7 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
       const schritt = u.schritt || 2.5, gerundet = basis + Math.trunc((a.gewicht - basis) / schritt) * schritt; // auf einstellbare Schritte runden
       if (a.gewicht > basis && l.some((s) => s.schmerz > 0)) nein(`Keine Steigerung bei ${u.name}, beim letzten Mal hattest du Schmerzen.`);
       if (a.gewicht > basis && bremse(D.beschwerden, new Date(jetzt))) nein(`Keine Steigerung bei ${u.name}, du hast vor Kurzem Beschwerden eingetragen.`);
+      if (a.gewicht > basis && gesundBremse(D, new Date(jetzt))) nein(`Keine Steigerung bei ${u.name}. Dein Eintrag unter Gesundheit spricht heute dagegen.`);
       if (a.gewicht > Math.max(basis * 1.1, basis + 2 * (u.schritt || 2.5))) nein(`Der Sprung von ${kg(basis)} auf ${kg(a.gewicht)} kg ist zu groß.`);
       const g = gerundet === basis ? a.gewicht : gerundet;
       if (g !== basis || e.vorgabe) t.push(`Gewicht ${kg(basis)} → ${kg(g)} kg`);
@@ -154,8 +160,8 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
         if (da) { if (da.status === 'gesperrt') nein(`${da.name} ist gesperrt.`); U.set(a.uebung, da); continue; }
         if (U.has(a.uebung)) nein('Die ID der neuen Übung ist schon vergeben.');
         const art = ['geraet', 'je_hantel', 'gesamt', 'koerpergewicht'].includes(a.gewichtsart) ? a.gewichtsart : 'geraet';
-        const u = { id: neueId(), erstellt_am: jetzt, geloescht: false, name, muskelgruppe: String(a.muskelgruppe || 'Andere').slice(0, 40), geraet: '', gewichtsart: art, schritt: art === 'je_hantel' ? 1 : 2.5, hinweis: '', alternativen: [], status: 'aktiv', einseitig: false };
-        U.set(a.uebung, u); U.set(u.id, u); neueUebungen.push(u); zeilen.push({ ok: true, text: `Neue Übung: ${name}` }); continue;
+        const u = { id: neueId(), erstellt_am: jetzt, geloescht: false, name, muskelgruppe: String(a.muskelgruppe || 'Andere').slice(0, 40), geraet: '', gewichtsart: art, schritt: art === 'je_hantel' ? 1 : 2.5, hinweis: '', alternativen: [], status: 'aktiv', einseitig: false, ...(a.messart === 'zeit' && { messart: 'zeit' }) };
+        U.set(a.uebung, u); U.set(u.id, u); neueUebungen.push(u); zeilen.push({ ok: true, text: `Neue Übung: ${name}${istZeit(u) ? ' (auf Zeit)' : ''}` }); continue;
       }
       if (a.aktion === 'einheit_anlegen') {
         const p = { id: neueId(), erstellt_am: jetzt, geloescht: false, name: freierName(a.name), position: Math.max(0, ...plaene.map((x) => x.position)) + 1, aktiv: true };
@@ -178,12 +184,12 @@ export function pruefe(aenderungen, D, jetzt = new Date().toISOString(), neueId 
       let zeile;
       if (a.aktion === 'ersetzen') {
         const n = waehle(a.neue_uebung); if (imPlan(p).some((x) => x.uebung === n.id)) nein(`${n.name} steht schon in ${p.name}.`);
-        Object.assign(e, { uebung: n.id, startgewicht: null, zielgewicht: null, vorgabe: null });
+        Object.assign(e, { uebung: n.id, startgewicht: null, zielgewicht: null, vorgabe: null, ...bereichNachTausch(u, n) });
         const t = werte(e, n, { ...a, gewicht: null }); zeile = `${u.name} → ${n.name}${t.length ? `, ${t.join(', ')}` : ''}`;
       } else if (a.aktion === 'hinzufuegen') {
         waehle(u.id); if (e) nein(`${u.name} steht schon in ${p.name}.`);
-        const n = { id: neueId(), erstellt_am: jetzt, geloescht: false, plan: p.id, uebung: u.id, reihenfolge: 99, saetze: 3, wdh_von: 8, wdh_bis: 12, pause_sek: 90, startgewicht: null, zielgewicht: null, vorgabe: null };
-        werte(n, u, { ...a, gewicht: null }); pe.push(n); stelle(p, n, a.position ?? 99); zeile = `${u.name} kommt dazu, ${n.saetze} × ${n.wdh_von}–${n.wdh_bis}`;
+        const n = { id: neueId(), erstellt_am: jetzt, geloescht: false, plan: p.id, uebung: u.id, reihenfolge: 99, saetze: 3, ...bereich(u), pause_sek: 90, startgewicht: null, zielgewicht: null, vorgabe: null };
+        werte(n, u, { ...a, gewicht: null }); pe.push(n); stelle(p, n, a.position ?? 99); zeile = `${u.name} kommt dazu, ${n.saetze} × ${n.wdh_von}–${n.wdh_bis}${istZeit(u) ? ' s' : ''}`;
       } else if (a.aktion === 'entfernen') {
         if (imPlan(p).length < 2) nein(`${p.name} braucht mindestens eine Übung.`); e.geloescht = true; ordne(imPlan(p)); zeile = `${u.name} fällt weg`;
       } else if (a.aktion === 'verschieben') {

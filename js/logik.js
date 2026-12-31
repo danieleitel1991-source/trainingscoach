@@ -40,7 +40,8 @@ export function vorbelegung(eintrag, uebung, bisher, letzte, letztesDatum = null
   const damals = letzte[nr - 1] || letzte[letzte.length - 1];
   const koerper = uebung.gewichtsart === 'koerpergewicht';
   const gewicht = vorher ? vorher.gewicht : gueltigeVorgabe(eintrag, letztesDatum) != null ? eintrag.vorgabe.gewicht : damals ? damals.gewicht : eintrag.startgewicht ?? (koerper ? 0 : null);
-  const wdh = damals && damals.gewicht === gewicht ? damals.wdh : vorher?.wdh ?? eintrag.wdh_von;
+  let wdh = damals && damals.gewicht === gewicht ? damals.wdh : vorher?.wdh ?? eintrag.wdh_von;
+  if (istZeit(uebung) && wdh < 5) wdh = eintrag.wdh_von; // alter Eintrag aus der Zeit vor dem Umstellen
   return { satz_nr: nr, gewicht, wdh };
 }
 
@@ -82,6 +83,28 @@ export function aktuelleBeschwerden(liste, jetzt = new Date()) {
     .sort((a, b) => b.zeitpunkt.localeCompare(a.zeitpunkt));
 }
 
+// ---------- Übungen auf Zeit ----------
+/** Bei Übungen auf Zeit (messart 'zeit') stehen in wdh, wdh_von und wdh_bis Sekunden statt Wiederholungen. Eine Reserve-Stufe (rir) sind dann 5 Sekunden. */
+export const istZeit = (u) => u?.messart === 'zeit';
+export const ZEIT_SCHRITT = 5;
+/** Üblicher Bereich für einen neuen Plan-Eintrag. */
+export const bereich = (u) => (istZeit(u) ? { wdh_von: 30, wdh_bis: 60 } : { wdh_von: 8, wdh_bis: 12 });
+/** Beim Tauschen: Bereich behalten, außer die Messart wechselt. Aus 8 bis 12 Wiederholungen dürfen nie 8 bis 12 Sekunden werden. */
+export const bereichNachTausch = (alt, neu) => (istZeit(alt) === istZeit(neu) ? {} : bereich(neu));
+export const menge = (n, u) => (istZeit(u) ? `${n} s` : `${n} Wdh.`);
+/** Ein Satz als Text, z. B. "40 kg × 10" oder "45 s". */
+export function satzKurz(s, u) {
+  if (istZeit(u)) return s.gewicht ? `${gewichtText(s, u)}, ${s.wdh} s` : `${s.wdh} s`;
+  return `${gewichtText(s, u)} × ${s.wdh}`;
+}
+/** Geschätzte Dauer in Minuten: 3 Sekunden je Wiederholung in der Mitte des Bereichs, dazu Pausen und 20 Sekunden Wechsel je Übung. */
+export const dauerSchaetzung = (liste) => Math.round(liste.reduce((n, e) => n + 20 + e.saetze * (((e.wdh_von + e.wdh_bis) / 2) * (istZeit(e.u) ? 1 : 3) * (e.u?.einseitig ? 2 : 1) + (e.pause_sek || 0)), 0) / 60);
+/** Prüft die Zahl eines Satzes: Wiederholungen oder Sekunden. */
+export function pruefeMenge(n, u) {
+  if (istZeit(u)) { if (!Number.isInteger(n) || n < 1 || n > 1800) throw new Error('Trage ganze Sekunden zwischen 1 und 1800 ein.'); return; }
+  if (!Number.isInteger(n) || n < 1 || n > 200) throw new Error('Trage ganze Wiederholungen ein, mindestens 1.');
+}
+
 /** Deutsche Zahleneingabe. Liefert null bei ungültigem Text. */
 export function zahl(text) {
   const t = String(text).trim().replace(',', '.');
@@ -121,9 +144,10 @@ export function pruefeDatei(d) {
 const ganz = (n, von, bis) => Number.isInteger(n) && n >= von && n <= bis;
 
 /** Prüft die Werte eines Plan-Eintrags. Wirft mit einem Satz, der sagt, was zu ändern ist. */
-export function pruefeEintrag(e) {
+export function pruefeEintrag(e, u) {
   if (!ganz(e.saetze, 1, 10)) throw new Error('Trage 1 bis 10 Sätze ein.');
-  if (!ganz(e.wdh_von, 1, 100) || !ganz(e.wdh_bis, 1, 100)) throw new Error('Trage ganze Wiederholungen zwischen 1 und 100 ein.');
+  if (istZeit(u)) { if (!ganz(e.wdh_von, 5, 600) || !ganz(e.wdh_bis, 5, 600)) throw new Error('Trage ganze Sekunden zwischen 5 und 600 ein.'); }
+  else if (!ganz(e.wdh_von, 1, 100) || !ganz(e.wdh_bis, 1, 100)) throw new Error('Trage ganze Wiederholungen zwischen 1 und 100 ein.');
   if (e.wdh_bis < e.wdh_von) throw new Error('„Bis“ darf nicht kleiner sein als „von“.');
   if (!ganz(e.pause_sek, 0, 600)) throw new Error('Trage eine Pause zwischen 0 und 600 Sekunden ein.');
   if (e.startgewicht != null && !(e.startgewicht >= 0 && e.startgewicht <= 500)) throw new Error('Trage ein Startgewicht zwischen 0 und 500 kg ein oder lass das Feld leer.');

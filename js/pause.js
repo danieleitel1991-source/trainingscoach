@@ -7,13 +7,13 @@ export const einstellung = () => an;
 export const rest = () => (bis ? Math.ceil((bis - Date.now()) / 1000) : null);
 
 function stille() { for (const o of geplant) try { o.stop(); } catch { /* schon vorbei */ } geplant = []; }
-/** Der Ton wird vorab eingeplant. So hängt er nicht davon ab, ob die Seite gerade gezeichnet wird. */
+/** sek: ein Zeitpunkt oder mehrere. Der Ton wird vorab eingeplant. So hängt er nicht davon ab, ob die Seite gerade gezeichnet wird. */
 function planeTon(sek) {
-  stille(); if (!an.ton || sek < 0) return;
+  const wann = [sek].flat().filter((s) => s >= 0); stille(); if (!an.ton || !wann.length) return;
   try {
     ctx ??= new AudioContext(); if (ctx.state !== 'running') ctx.resume().catch(() => {});
-    for (const [d, hz, lang] of [[0, 784, 0.16], [0.24, 784, 0.16], [0.48, 1175, 0.42]]) {
-      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + sek + d;
+    for (const start of wann) for (const [d, hz, lang] of [[0, 784, 0.16], [0.24, 784, 0.16], [0.48, 1175, 0.42]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + start + d;
       o.frequency.value = hz; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6, t + 0.015); g.gain.setValueAtTime(0.6, t + lang - 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + lang);
       o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + lang + 0.02); geplant.push(o);
     }
@@ -26,7 +26,7 @@ export function starte(sek, ende = Date.now() + sek * 1000) {
   if (ende <= Date.now()) return stopp();
   dauer = sek; bis = ende; gemeldet = false; planeTon((bis - Date.now()) / 1000); male();
 }
-/** Nur der Ton nach sek Sekunden, ohne Pausenuhr. Für Kurzprogramme. */
+/** Nur der Ton nach sek Sekunden (auch mehrere), ohne Pausenuhr. Für Kurzprogramme und die Stoppuhr. */
 export function signal(sek) { bis = 0; gemeldet = true; planeTon(sek); }
 export function stopp() { bis = 0; gemeldet = true; stille(); male(); }
 function schiebe(sek) { const neu = Math.max(Date.now(), bis + sek * 1000); if (neu <= Date.now()) return stopp(); dauer = Math.max(5, dauer + sek); bis = neu; gemeldet = false; planeTon((bis - Date.now()) / 1000); male(); }

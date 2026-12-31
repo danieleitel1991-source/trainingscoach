@@ -5,6 +5,7 @@ import * as A from './auswertung.js';
 import * as R from './regeln.js';
 import { h, D, knopf, melde, dialog, zu, chips, lebt, zeige, satzText, datum } from './app.js';
 import { svg } from './aktiv.js';
+import { umstellen } from './zeit.js';
 import { muskelkarte, wochenBalken, kalenderBild, tonnen } from './grafik.js';
 
 // ---------- Ziele und Stillstand ----------
@@ -47,7 +48,7 @@ function ueberblick() {
   return [h('section', { class: 'karte' }, h('div', { class: 'reihe' }, h('h2', {}, 'Trainingstage'), h('span', { class: 'leise klein' }, `${tage} in 12 Wochen`)), kalenderBild(k, `${tage} Trainingstage in den letzten 12 Wochen`),
       h('p', { class: 'leise klein legende' }, h('i', { class: 'k1' }), 'Krafttraining', h('i', { class: 'k2' }), 'andere Aktivität', u.serie > 0 && h('strong', {}, `${u.serie} ${u.serie === 1 ? 'Woche' : 'Wochen'} in Folge`))),
     h('section', { class: 'karte' }, h('div', { class: 'reihe' }, h('h2', {}, 'Bewegtes Gewicht'), h('span', { class: 'leise klein' }, 'je Woche')), h('p', { class: 'summe' }, h('strong', {}, tonnen(w[7].kg)), ' diese Woche'),
-      wochenBalken(w, `Bewegtes Gewicht je Woche, diese Woche ${tonnen(w[7].kg)}`), h('p', { class: 'leise klein' }, 'Gewicht mal Wiederholungen über alle Sätze. Kurzhanteln zählen doppelt, Körpergewicht ohne Zusatz zählt nicht.')),
+      wochenBalken(w, `Bewegtes Gewicht je Woche, diese Woche ${tonnen(w[7].kg)}`), h('p', { class: 'leise klein' }, 'Gewicht mal Wiederholungen über alle Sätze. Kurzhanteln zählen doppelt, Körpergewicht ohne Zusatz und Übungen auf Zeit zählen nicht.')),
     zielKarte(), stillKarte(),
     rek.length > 0 && h('section', { class: 'karte' }, h('h2', {}, 'Rekorde der letzten 30 Tage'), h('ul', { class: 'liste' }, rek.map((r) => h('li', { class: 'goldstreifen' }, h('strong', {}, r.uebung.name), h('div', { class: 'wert' }, r.text), h('div', { class: 'leise klein' }, datum(r.datum))))))];
 }
@@ -55,7 +56,7 @@ function ueberblick() {
 // ---------- Diagramm ----------
 const W = 350, H = 190, LI = 38, RE = 14, OB = 12, UN = 26;
 /** Verlauf über die Zeit. p: [{t, y, schnitt?, text}]. Antippen zeigt den nächstgelegenen Punkt. */
-function kurve(p, name) {
+export function kurve(p, name) {
   const linie = p.map((x) => x.schnitt ?? x.y), alle = [...p.map((x) => x.y), ...linie], ticks = A.achse(Math.min(...alle), Math.max(...alle));
   const t0 = p[0].t, t1 = p[p.length - 1].t, y0 = ticks[0], y1 = ticks[ticks.length - 1];
   const X = (t) => (t1 === t0 ? (LI + W - RE) / 2 : LI + 6 + ((t - t0) / (t1 - t0)) * (W - RE - LI - 12)), Y = (y) => OB + (1 - (y - y0) / (y1 - y0)) * (H - OB - UN);
@@ -81,8 +82,8 @@ function mini(p) {
 }
 
 // ---------- Übungen ----------
-const masse = (u) => (u.gewichtsart === 'koerpergewicht' ? { Wiederholungen: 'wdh', Zusatzgewicht: 'gewicht' } : A.istUnterstuetzt(u) ? { Unterstützung: 'gewicht', Wiederholungen: 'wdh' } : { Stärke: 'staerke', Gewicht: 'gewicht', Wiederholungen: 'wdh' });
-const satz = (s, u) => `${L.gewichtText(s, u)} × ${s.wdh}`;
+const masse = (u) => (L.istZeit(u) ? { Zeit: 'wdh', Zusatzgewicht: 'gewicht' } : u.gewichtsart === 'koerpergewicht' ? { Wiederholungen: 'wdh', Zusatzgewicht: 'gewicht' } : A.istUnterstuetzt(u) ? { Unterstützung: 'gewicht', Wiederholungen: 'wdh' } : { Stärke: 'staerke', Gewicht: 'gewicht', Wiederholungen: 'wdh' });
+const satz = L.satzKurz;
 function uebungen() {
   const l = D.uebungen.map((u) => ({ u, p: A.punkte(u.id, u, D, Object.values(masse(u))[0]) })).filter((x) => x.p.length).sort((a, b) => a.u.name.localeCompare(b.u.name, 'de'));
   if (!l.length) return h('p', {}, 'Nach deinem ersten abgeschlossenen Training steht hier zu jeder Übung eine Kurve.');
@@ -90,15 +91,16 @@ function uebungen() {
 }
 function einzeln(u, mass = Object.keys(masse(u))[0]) {
   const p = A.punkte(u.id, u, D, masse(u)[mass]), verlauf = A.historie(u.id, D.trainings.filter((t) => t.status !== 'laeuft'), D.saetze), alle = verlauf.flatMap((x) => x.saetze);
-  const top = (f) => alle.reduce((a, b) => (f(b) > f(a) || (f(b) === f(a) && b.wdh > a.wdh) ? b : a)), koerper = u.gewichtsart === 'koerpergewicht';
+  const top = (f) => alle.reduce((a, b) => (f(b) > f(a) || (f(b) === f(a) && b.wdh > a.wdh) ? b : a)), zeit = L.istZeit(u), koerper = zeit || u.gewichtsart === 'koerpergewicht';
   const text = (x) => (mass === 'Stärke' ? `${L.kg(Math.round(x.y))} kg (${satz(x.satz, u)})` : satz(x.satz, u));
-  const erklaert = { Stärke: 'Bester Satz, umgerechnet auf eine Wiederholung. So werden 40 kg × 12 und 45 kg × 8 vergleichbar. Das ist ein Rechenwert, kein Gewicht zum Ausprobieren.', Gewicht: 'Schwerstes Gewicht je Training.', Wiederholungen: 'Meiste Wiederholungen in einem Satz.', Zusatzgewicht: 'Schwerstes Zusatzgewicht je Training.', Unterstützung: 'Weniger Unterstützung heißt mehr eigene Kraft.' }[mass];
+  const erklaert = { Stärke: 'Bester Satz, umgerechnet auf eine Wiederholung. So werden 40 kg × 12 und 45 kg × 8 vergleichbar. Das ist ein Rechenwert, kein Gewicht zum Ausprobieren.', Gewicht: 'Schwerstes Gewicht je Training.', Zeit: 'Längster Satz in Sekunden.', Wiederholungen: 'Meiste Wiederholungen in einem Satz.', Zusatzgewicht: 'Schwerstes Zusatzgewicht je Training.', Unterstützung: 'Weniger Unterstützung heißt mehr eigene Kraft.' }[mass];
   dialog(h('h1', {}, u.name), chips(Object.keys(masse(u)), () => mass, (w) => { if (w) einzeln(u, w); }, 'Was zeigen?'),
     kurve(p.map((x) => ({ ...x, text: text(x) })), `${mass} bei ${u.name}, ${p.length} Trainings`), p.length < 2 && h('p', {}, 'Ab dem zweiten Training entsteht eine Kurve.'), h('p', { class: 'leise klein' }, erklaert),
     !A.istUnterstuetzt(u) && [h('h2', {}, 'Bestwerte'), h('ul', { class: 'liste' },
       (!koerper || alle.some((s) => s.gewicht > 0)) && h('li', { class: 'reihe' }, h('span', {}, 'Schwerster Satz'), h('strong', { class: 'wert' }, satz(top((s) => s.gewicht), u))),
-      koerper ? h('li', { class: 'reihe' }, h('span', {}, 'Meiste Wiederholungen'), h('strong', { class: 'wert' }, satz(top((s) => s.wdh), u))) : h('li', { class: 'reihe' }, h('span', {}, 'Stärkster Satz'), h('strong', { class: 'wert' }, satz(top(A.staerke), u))))],
+      koerper ? h('li', { class: 'reihe' }, h('span', {}, zeit ? 'Längste Zeit' : 'Meiste Wiederholungen'), h('strong', { class: 'wert' }, satz(top((s) => s.wdh), u))) : h('li', { class: 'reihe' }, h('span', {}, 'Stärkster Satz'), h('strong', { class: 'wert' }, satz(top(A.staerke), u))))],
     h('h2', {}, 'Alle Trainings'), h('ul', { class: 'liste' }, verlauf.slice(0, 40).map((x) => h('li', {}, h('div', { class: 'leise klein' }, datum(x.datum)), h('div', { class: 'wert' }, satzText(x.saetze, u))))),
+    knopf(zeit ? 'Auf Wiederholungen umstellen' : 'Auf Zeit umstellen', () => umstellen(u), 'schlicht'),
     h('div', { class: 'zeile unten' }, knopf('Schließen', zu)));
 }
 

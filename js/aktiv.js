@@ -3,6 +3,7 @@ import * as db from './db.js';
 import * as L from './logik.js';
 import { h, D, knopf, melde, dialog, zu, chips, lebt, lade, zeige, oeffne } from './app.js';
 import { leereListen } from './checkliste.js';
+import { ohneGeraete, MESSARTEN } from './zeit.js';
 
 export const svg = (code) => { const t = document.createElement('template'); t.innerHTML = code; return t.content.firstElementChild; };
 const STRICHE = {
@@ -60,38 +61,42 @@ function aktivitaetNeu(art) {
 }
 
 // ---------- Spontane Übungen ----------
-export const neuerEintrag = (u) => ({ uebung: u.id, saetze: 3, wdh_von: 8, wdh_bis: 12, pause_sek: 90, startgewicht: null, uebersprungen: false });
+export const neuerEintrag = (u) => ({ uebung: u.id, saetze: 3, ...L.bereich(u), pause_sek: 90, startgewicht: null, uebersprungen: false });
 
 /** Übungsauswahl mit Suche. Ruft f(uebung) auf. */
 export function uebungWaehlen(titel, f, drin = new Set()) {
   const alle = lebt(D.uebungen).filter((u) => u.status !== 'gesperrt' && !drin.has(u.id)).sort((a, b) => (a.muskelgruppe || '').localeCompare(b.muskelgruppe || '', 'de') || a.name.localeCompare(b.name, 'de'));
-  const liste = h('div');
+  const liste = h('div'), nimmVorrat = (v) => knopf([h('strong', {}, v.name), h('small', {}, `${v.muskelgruppe}${v.messart === 'zeit' ? ', auf Zeit' : ''}`)], async () => { const u = await db.speichere('uebungen', { ...v, geraet: 'Körpergewicht', gewichtsart: 'koerpergewicht', schritt: 2.5, alternativen: [], status: 'aktiv' }); await lade(); zu(); await f(u); }, 'eintrag vorrat');
+  let art = 'Alle';
   const suche = h('input', { type: 'search', 'aria-label': 'Übung suchen', placeholder: 'Übung oder Muskel suchen', oninput: () => male() });
   const male = () => {
     const q = suche.value.trim().toLowerCase(); let gruppe = null;
-    const treffer = alle.filter((u) => `${u.name} ${u.muskelgruppe}`.toLowerCase().includes(q));
+    const passt = (u) => `${u.name} ${u.muskelgruppe}`.toLowerCase().includes(q);
+    const treffer = alle.filter((u) => passt(u) && (art === 'Alle' || u.gewichtsart === 'koerpergewicht')), neu = ohneGeraete().filter(passt);
     liste.replaceChildren(...treffer.flatMap((u) => { const kopf = u.muskelgruppe !== gruppe && h('h2', {}, u.muskelgruppe || 'Andere'); gruppe = u.muskelgruppe; return [kopf, knopf(u.name, async () => { zu(); await f(u); }, 'eintrag')].filter(Boolean); }),
-      treffer.length ? '' : h('p', { class: 'leise' }, 'Nichts gefunden. Lege die Übung einfach selbst an.'));
+      ...(neu.length ? [h('h2', {}, 'Neu, ohne Geräte'), ...neu.map(nimmVorrat)] : []),
+      treffer.length || neu.length ? '' : h('p', { class: 'leise' }, 'Nichts gefunden. Lege die Übung einfach selbst an.'));
   };
   male();
-  dialog(h('h1', {}, titel), suche, knopf('Eigene Übung anlegen', () => eigeneUebung(suche.value.trim(), titel, f, drin), 'breit'), liste, h('div', { class: 'zeile unten' }, knopf('Zurück', zu)));
+  dialog(h('h1', {}, titel), suche, chips(['Alle', 'Körpergewicht'], () => art, (w) => { art = w || art; male(); }, 'Welche Übungen?'), knopf('Eigene Übung anlegen', () => eigeneUebung(suche.value.trim(), titel, f, drin), 'breit'), liste, h('div', { class: 'zeile unten' }, knopf('Zurück', zu)));
 }
 
 const ARTEN = { 'Maschine oder Kabel': 'geraet', Kurzhanteln: 'je_hantel', Langhantel: 'gesamt', Körpergewicht: 'koerpergewicht' };
 function eigeneUebung(vorschlag, titel, f, drin) {
-  const x = { art: 'Maschine oder Kabel' };
+  const x = { art: 'Maschine oder Kabel', mess: 'Wiederholungen' };
   const name = h('input', { id: 'u-name', value: vorschlag });
   const muskel = h('select', { id: 'u-muskel' }, [...new Set(lebt(D.uebungen).map((u) => u.muskelgruppe).filter(Boolean)), 'Bauch', 'Unterer Rücken'].filter((m, i, l) => l.indexOf(m) === i).sort((a, b) => a.localeCompare(b, 'de')).map((m) => h('option', { value: m }, m)), h('option', { value: 'Andere' }, 'Andere'));
   const seite = h('input', { type: 'checkbox' });
   dialog(h('h1', {}, 'Eigene Übung'), h('label', { for: 'u-name' }, 'Name'), name, h('label', { for: 'u-muskel' }, 'Muskelgruppe'), muskel,
     h('label', {}, 'Womit?'), chips(Object.keys(ARTEN), () => x.art, (w) => { if (w) x.art = w; }, 'Womit?'),
+    h('label', {}, 'Was zählst du?'), chips(MESSARTEN, () => x.mess, (w) => { if (w) x.mess = w; }, 'Was zählst du?'),
     h('label', { class: 'haken' }, seite, h('span', {}, 'Jede Seite einzeln')),
     h('div', { class: 'zeile' }, knopf('Zurück', () => uebungWaehlen(titel, f, drin)), knopf('Anlegen', async () => {
       const n = name.value.trim(); if (!n) throw new Error('Gib der Übung einen Namen.');
       const da = lebt(D.uebungen).find((u) => u.name.toLowerCase() === n.toLowerCase());
       if (da) throw new Error(da.status === 'gesperrt' ? `${da.name} ist gesperrt, weil sie Beschwerden ausgelöst hat.` : `${da.name} gibt es schon. Wähle sie in der Liste.`);
       const g = ARTEN[x.art];
-      const u = await db.speichere('uebungen', { name: n, muskelgruppe: muskel.value, geraet: x.art, gewichtsart: g, schritt: g === 'je_hantel' ? 1 : 2.5, hinweis: '', alternativen: [], status: 'aktiv', einseitig: seite.checked });
+      const u = await db.speichere('uebungen', { name: n, muskelgruppe: muskel.value, geraet: x.art, gewichtsart: g, schritt: g === 'je_hantel' ? 1 : 2.5, hinweis: '', alternativen: [], status: 'aktiv', einseitig: seite.checked, ...(x.mess === 'Zeit' && { messart: 'zeit' }) });
       await lade(); zu(); await f(u);
     }, 'ton')));
 }

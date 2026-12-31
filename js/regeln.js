@@ -1,6 +1,6 @@
 // Regeln seit V1.6: Aufwärmen, Kurzcheck, Supersätze, Ziele, Stillstand, Entlastung, Schmerz-Spürnase, Checkliste.
 // Ohne Bildschirm und Speicher, dadurch testbar.
-import { tageSeit, isoTag } from './logik.js';
+import { tageSeit, isoTag, istZeit } from './logik.js';
 import { historie, istUnterstuetzt, staerke, wocheZurueck } from './auswertung.js';
 
 const lebt = (l) => (l || []).filter((x) => !x.geloescht);
@@ -13,7 +13,7 @@ export const einst = (D, id) => lebt(D.einstellungen).find((x) => x.id === id) |
 export const willAufwaermen = (e, pos) => pos === 0 || (e.pause_sek || 0) >= 120;
 /** Leichte Sätze vor dem ersten Arbeitssatz: [{gewicht, wdh}]. Zählen nirgends mit. */
 export function aufwaermen(gewicht, u) {
-  if (!(gewicht > 0) || u.gewichtsart === 'koerpergewicht' || istUnterstuetzt(u)) return [];
+  if (!(gewicht > 0) || u.gewichtsart === 'koerpergewicht' || istUnterstuetzt(u) || istZeit(u)) return [];
   const schritt = u.schritt || 2.5, min = /langhantel/i.test(u.geraet || '') ? 20 : schritt;
   const stufen = gewicht >= (u.gewichtsart === 'je_hantel' ? 20 : 40) ? [[0.4, 10], [0.6, 6], [0.8, 3]] : [[0.5, 10], [0.75, 5]], l = [];
   for (const [anteil, wdh] of stufen) {
@@ -65,7 +65,7 @@ export function ziele(D) {
 export function stillstand(u, D, jetzt = new Date()) {
   if (istUnterstuetzt(u)) return null;
   const h = historie(u.id, normale(D), D.saetze).slice(0, 6); if (h.length < 5 || tageSeit(h[0].datum, jetzt) > 21) return null;
-  const koerper = u.gewichtsart === 'koerpergewicht';
+  const koerper = u.gewichtsart === 'koerpergewicht' || istZeit(u); // hier zählen Wiederholungen oder Sekunden
   if (koerper && h.some((x) => x.saetze.some((s) => s.gewicht > 0))) return null; // mit wechselndem Zusatzgewicht nicht vergleichbar
   const wert = h.map((x) => Math.max(...x.saetze.map((s) => (koerper ? s.wdh : staerke(s)))));
   if (Math.max(...wert.slice(0, 3)) > Math.max(...wert.slice(3)) + 1e-9) return null;

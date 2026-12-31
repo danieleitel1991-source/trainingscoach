@@ -1,5 +1,5 @@
 // Auswertung: Gewichtsvorschlag, Rekorde, Wochensätze, Körpergewicht. Ohne Bildschirm und Speicher, dadurch testbar.
-import { tageSeit, kg, gewichtText } from './logik.js';
+import { tageSeit, kg, gewichtText, istZeit, satzKurz, ZEIT_SCHRITT } from './logik.js';
 
 const lebt = (l) => l.filter((x) => !x.geloescht);
 const rund = (n) => Math.round(n * 100) / 100;
@@ -23,23 +23,24 @@ export function bremse(beschwerden, jetzt = new Date()) {
 const wochen = (n) => (n < 14 ? `${n} Tage` : `${Math.floor(n / 7)} Wochen`);
 
 /** Vorschlag vor dem ersten Satz. Ändert nie selbst etwas. art: hoch, runter, halten, ersetzen */
-export function vorschlag({ eintrag, uebung, verlauf, vorgabe = null, beschwerden = [], schmerzHeute = false, ruhig = null, entlastung = false }, jetzt = new Date()) {
+export function vorschlag({ eintrag, uebung, verlauf, vorgabe = null, beschwerden = [], schmerzHeute = false, ruhig = null, schonen = null, entlastung = false }, jetzt = new Date()) {
   const letzte = verlauf[0]; if (!letzte || vorgabe != null || uebung.status === 'gesperrt') return null;
   const weh = (v) => v?.saetze.some((s) => s.schmerz > 0);
   if (weh(letzte)) return weh(verlauf[1]) ? { art: 'ersetzen', text: 'Nimm heute eine andere Übung', grund: 'Hier hattest du zweimal in Folge Schmerzen.' } : null; // der Schmerzhinweis steht schon da
   if (istUnterstuetzt(uebung)) return null;
-  const s = letzte.saetze, basis = Math.max(...s.map((x) => x.gewicht)), schritt = uebung.schritt || 2.5, koerper = uebung.gewichtsart === 'koerpergewicht';
+  const s = letzte.saetze, basis = Math.max(...s.map((x) => x.gewicht)), schritt = uebung.schritt || 2.5, koerper = uebung.gewichtsart === 'koerpergewicht', zeit = istZeit(uebung);
   const runter = (g, grund) => (g > 0 ? { art: 'runter', gewicht: rund(g), basis, wdh: eintrag.wdh_von, grund } : null);
   const alt = tageSeit(letzte.datum, jetzt);
-  if (entlastung) return (basis > 0 && runter(basis - Math.max(schritt, Math.floor((basis * 0.1) / schritt) * schritt), 'Entlastungswoche: leichter und weniger Sätze.')) || { art: 'halten', text: 'Heute locker', grund: 'Entlastungswoche: Hör auf, solange noch 3 bis 4 Wiederholungen gehen.' };
+  if (entlastung) return (basis > 0 && runter(basis - Math.max(schritt, Math.floor((basis * 0.1) / schritt) * schritt), 'Entlastungswoche: leichter und weniger Sätze.')) || { art: 'halten', text: 'Heute locker', grund: `Entlastungswoche: Hör auf, solange noch ${zeit ? 'etwa 15 Sekunden' : '3 bis 4 Wiederholungen'} gehen.` };
   if (alt > 21 && basis > 0) { const v = runter(basis - Math.max(schritt, Math.floor((basis * 0.1) / schritt) * schritt), `Das letzte Mal ist ${wochen(alt)} her. Steig etwas leichter ein.`); if (v) return v; }
   const halte = (text, grund = '') => ({ art: 'halten', text, grund });
   const bleib = basis > 0 ? `Bleib bei ${kg(basis)} kg` : 'Bleib beim Körpergewicht';
+  if (schonen) return halte('Heute nicht steigern', schonen);
   if (s.some((x) => x.gewicht !== basis)) return halte('Nimm in allen Sätzen dasselbe Gewicht', 'Dann kann die App erkennen, wann du steigern kannst.');
   const oben = s.length >= eintrag.saetze && s.every((x) => x.wdh >= eintrag.wdh_bis);
   if (!oben) {
-    if (Math.max(...s.map((x) => x.wdh)) < eintrag.wdh_von && basis > 0) { const v = runter(basis - schritt, `Letztes Mal waren es weniger als ${eintrag.wdh_von} Wiederholungen.`); if (v) return v; }
-    return halte(s.length < eintrag.saetze ? `${bleib} und mach alle ${eintrag.saetze} Sätze` : `${bleib}, eine Wiederholung mehr als zuletzt`);
+    if (Math.max(...s.map((x) => x.wdh)) < eintrag.wdh_von && basis > 0) { const v = runter(basis - schritt, `Letztes Mal waren es weniger als ${eintrag.wdh_von} ${zeit ? 'Sekunden' : 'Wiederholungen'}.`); if (v) return v; }
+    return halte(s.length < eintrag.saetze ? `${bleib} und mach alle ${eintrag.saetze} Sätze` : zeit ? `Halte ${ZEIT_SCHRITT} Sekunden länger als zuletzt` : `${bleib}, eine Wiederholung mehr als zuletzt`);
   }
   const b = bremse(beschwerden, jetzt), n = b && tageSeit(b.zeitpunkt, jetzt);
   if (b) return halte('Heute nicht steigern', `${b.art} ${b.region} ${b.staerke}/10, ${n <= 0 ? 'heute' : n === 1 ? 'gestern' : `vor ${n} Tagen`} eingetragen.`);
@@ -48,18 +49,20 @@ export function vorschlag({ eintrag, uebung, verlauf, vorgabe = null, beschwerde
   const rir = s[s.length - 1].rir;
   if (rir == null) return halte(bleib, 'Alle Sätze am oberen Ende. Tippe heute nach dem letzten Satz an, wie viel noch ging. Dann kann die App steigern.');
   if (s.some((x) => x.rir === 0)) return halte(bleib, 'Alle Sätze am oberen Ende, aber ohne Reserve. Festige das erst.');
+  if (zeit && !basis) return halte(`Halte je Satz ${ZEIT_SCHRITT} Sekunden länger`, 'Oder nimm eine schwerere Variante.');
   if (koerper && !basis) return halte('Mach je Satz eine Wiederholung mehr', 'Oder nimm etwas Zusatzgewicht.');
-  if (schritt / basis > 0.1 && rir < 2) return halte(bleib, `Der nächste Schritt wäre über 10 Prozent. Steigere erst, wenn noch 2 Wiederholungen gehen.`);
-  return { art: 'hoch', gewicht: rund(basis + schritt), basis, wdh: eintrag.wdh_von, grund: `Letztes Mal alle Sätze am oberen Ende, ${rir >= 4 ? 'mindestens 4' : rir} ${rir === 1 ? 'wäre' : 'wären'} noch gegangen.` };
+  if (schritt / basis > 0.1 && rir < 2) return halte(bleib, `Der nächste Schritt wäre über 10 Prozent. Steigere erst, wenn noch ${zeit ? '10 Sekunden' : '2 Wiederholungen'} gehen.`);
+  return { art: 'hoch', gewicht: rund(basis + schritt), basis, wdh: eintrag.wdh_von, grund: zeit ? `Letztes Mal alle Sätze am oberen Ende, ${rir >= 4 ? 'mindestens 20' : rir * ZEIT_SCHRITT} Sekunden wären noch gegangen.` : `Letztes Mal alle Sätze am oberen Ende, ${rir >= 4 ? 'mindestens 4' : rir} ${rir === 1 ? 'wäre' : 'wären'} noch gegangen.` };
 }
 
 /** Rekord gegenüber früheren Sätzen. Nie bei Schmerz und nie beim ersten Training mit der Übung. */
 export function rekord(satz, uebung, frueher) {
   if (satz.schmerz > 0 || istUnterstuetzt(uebung) || !frueher.some((s) => s.training !== satz.training)) return null;
-  const max = Math.max(...frueher.map((s) => s.gewicht)), koerper = uebung.gewichtsart === 'koerpergewicht';
+  const max = Math.max(...frueher.map((s) => s.gewicht)), koerper = uebung.gewichtsart === 'koerpergewicht', zeit = istZeit(uebung);
   if (satz.gewicht > max) return { art: 'gewicht', text: `${gewichtText(satz, uebung)}, bisher ${gewichtText({ gewicht: max }, uebung)}` };
   const beste = Math.max(...frueher.filter((s) => s.gewicht >= satz.gewicht).map((s) => s.wdh));
-  if (satz.wdh <= beste || (!koerper && staerke(satz) <= Math.max(...frueher.map(staerke)))) return null;
+  if (satz.wdh <= beste || (!koerper && !zeit && staerke(satz) <= Math.max(...frueher.map(staerke)))) return null;
+  if (zeit) return { art: 'wdh', text: `${satzKurz(satz, uebung)}, bisher ${beste} s` };
   return { art: 'wdh', text: `${satz.wdh} Wiederholungen mit ${gewichtText(satz, uebung)}, bisher ${beste}` };
 }
 
@@ -69,7 +72,7 @@ export function vergleich(neu, alt, uebung) {
   const g = rund(Math.max(...neu.map((s) => s.gewicht)) - Math.max(...alt.map((s) => s.gewicht)));
   if (g) return `${g > 0 ? '+' : '−'}${kg(Math.abs(g))} kg${istUnterstuetzt(uebung) ? ' Hilfe' : ''}`;
   const zahl = (l) => (neu.length === alt.length ? l.reduce((n, s) => n + s.wdh, 0) : Math.max(...l.map((s) => s.wdh))), w = zahl(neu) - zahl(alt);
-  return w ? `${w > 0 ? '+' : '−'}${Math.abs(w)} Wdh.` : 'gleich';
+  return w ? `${w > 0 ? '+' : '−'}${Math.abs(w)} ${istZeit(uebung) ? 's' : 'Wdh.'}` : 'gleich';
 }
 
 /** Rückblick auf ein Training. */
@@ -129,8 +132,8 @@ const seitMontag = (jetzt) => (jetzt.getDay() + 6) % 7;
 const fertige = (D) => lebt(D.trainings).filter((t) => t.status === 'abgeschlossen');
 /** 0 = diese Woche (Montag bis Sonntag), 1 = letzte Woche und so weiter. */
 export const wocheZurueck = (iso, jetzt = new Date()) => { const d = tageSeit(iso, jetzt), m = seitMontag(jetzt); return d <= m ? 0 : Math.floor((d - m - 1) / 7) + 1; };
-/** Bewegtes Gewicht eines Satzes. Kurzhanteln zählen doppelt, Übungen mit Unterstützung gar nicht. */
-export const volumen = (s, u) => (!u || istUnterstuetzt(u) ? 0 : s.gewicht * s.wdh * (u.gewichtsart === 'je_hantel' ? 2 : 1));
+/** Bewegtes Gewicht eines Satzes. Kurzhanteln zählen doppelt, Übungen mit Unterstützung und auf Zeit gar nicht. */
+export const volumen = (s, u) => (!u || istUnterstuetzt(u) || istZeit(u) ? 0 : s.gewicht * s.wdh * (u.gewichtsart === 'je_hantel' ? 2 : 1));
 
 /** Die letzten n Wochen, älteste zuerst: bewegtes Gewicht, Einheiten und Sätze. */
 export function volumenWochen(D, n = 8, jetzt = new Date()) {

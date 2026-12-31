@@ -2,7 +2,7 @@
 import * as db from './db.js';
 import * as backup from './backup.js';
 import * as K from './ki.js';
-import { h, D, knopf, melde, zeige, notfall } from './app.js';
+import { h, D, knopf, melde, dialog, zu, zeige, notfall } from './app.js';
 
 let sendet = false, eingabe = '';
 const merke = (l) => db.setzeMeta('coach', l.slice(-30));
@@ -21,7 +21,7 @@ export function coach() {
       h('div', { class: 'wahl' }, vorschlaege.map((v) => knopf(v, () => { eingabe = v; feld.value = v; feld.focus(); })))],
     h('div', { class: 'chat', 'aria-live': 'polite' }, verlauf.map((m, i) => blase(m, i, verlauf)), sendet && h('div', { class: 'blase ki wartet' }, 'Der Coach denkt nach …')),
     h('div', { class: 'schreiben' }, feld, knopf('Senden', senden, 'ton', { disabled: sendet })),
-    h('p', { class: 'leise klein' }, 'Nachricht, Plan, Trainingswerte, Aktivitäten, Beschwerden und Notizen gehen an Google Gemini, dein Körpergewicht nicht. Die KI kann sich irren und ersetzt keinen ärztlichen Rat.')];
+    h('p', { class: 'leise klein' }, 'Nachricht, Plan, Trainingswerte, Aktivitäten, Beschwerden und Notizen gehen an Google Gemini, dein Körpergewicht und der Bereich Gesundheit nicht. Die KI kann sich irren und ersetzt keinen ärztlichen Rat.')];
 }
 
 function blase(m, i, verlauf) {
@@ -47,10 +47,12 @@ function blase(m, i, verlauf) {
   return h('div', { class: 'blase ki' }, h('p', {}, m.text), karte);
 }
 
-async function senden() {
+async function senden(geprueft) {
   const text = eingabe.trim(); if (!text || sendet) return;
   if (text.length > 2000) throw new Error('Kürze die Nachricht auf höchstens 2000 Zeichen.');
   if (K.istWarnzeichen(text)) return notfall();
+  if (geprueft !== true && K.istUnklar(text)) return dialog(h('h1', {}, 'Eine Frage zuerst'), h('p', {}, 'Ist der Kontrollverlust neu, oder hast du dazu Taubheit im Schritt, Schwäche in den Beinen, Probleme beim Wasserlassen oder starke Rückenschmerzen?'),
+    h('div', { class: 'zeile' }, knopf('Ja', notfall), knopf('Nein, kenne ich', async () => { zu(); await senden(true); }, 'ton')));
   const vorher = D.coach || [];
   sendet = true; eingabe = ''; D.coach = [...vorher, { rolle: 'ich', text }]; await zeige(false); unten();
   try {
